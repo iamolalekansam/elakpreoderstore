@@ -1,3 +1,4 @@
+import Photo from "./photo";
 import { logout, requireAdmin, saveProduct, transition } from "@/actions";
 import { database } from "@/db";
 import { orders, products } from "@/db/schema";
@@ -67,7 +68,9 @@ export default async function Dashboard({
       <h1>Inventory</h1>
       {error && (
         <p role="alert">
-          Refresh and check stock, price and image URL before retrying.
+          {error === "photo"
+            ? "Choose a valid JPG, PNG or WebP up to 3 MB and 30 megapixels."
+            : "Refresh and check stock, price and image URL before retrying."}
         </p>
       )}
       {[undefined, ...list].map((p) => (
@@ -116,15 +119,7 @@ export default async function Dashboard({
                 defaultValue={p?.stock}
               />
             </label>
-            <label>
-              Image URL
-              <input
-                type="url"
-                name="image"
-                pattern="https://.+"
-                defaultValue={p?.images?.[0]}
-              />
-            </label>
+            <Photo current={p?.images?.[0]} />{" "}
             <label>
               Description
               <textarea

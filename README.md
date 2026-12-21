@@ -31,3 +31,9 @@ After owner approval only, provision isolated production settings and backups, a
 - setup.mjs applies SQL and optionally provisions an administrator. Do not run bootstrap at build time.
 
 
+
+## Managing products
+
+Sign in at /admin/login and choose Inventory → Add product. Choose a JPG, PNG or WebP image up to 3 MB and 30 megapixels, or provide an HTTPS URL. Uploaded photos are resized to fit 1200 pixels, encoded to WebP and stored separately in PostgreSQL. Photos are readable by visitors with storefront access. Only upload product images intended for publication. Use zero units for display-only items. Edit a product by opening its name under Inventory.
+
+The development branch on Vercel Preview runs preview.mjs before building against the isolated Preview database. It applies additive schema changes and stores an independent random session key when needed. PREVIEW_ADMIN_VERIFIER is an optional branch-only base64url encoded bcrypt cost-12 verifier that seeds a staff account only when no admins exist. It does not rotate existing credentials. Production uses the manual setup above.

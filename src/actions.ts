@@ -1,4 +1,5 @@
 "use server";
+import sharp from "sharp";
 import { database } from "@/db";
 import { getIronSession } from "iron-session";
 import { cookies, headers } from "next/headers";
@@ -13,9 +14,16 @@ function field(f: FormData, key: string, max = 100) {
   return v;
 }
 async function session() {
+  let secret = process.env.SESSION_SECRET;
+  if (!secret && process.env.VERCEL_ENV === "preview") {
+    const result = await pool().query(
+      "select secret from preview_sessions where id=1",
+    );
+    secret = result.rows[0]?.secret;
+  }
   return getIronSession<{ id?: number }>(await cookies(), {
     cookieName: "elak-admin",
-    password: process.env.SESSION_SECRET || "",
+    password: secret || "",
     ttl: 28800,
     cookieOptions: {
       secure: process.env.NODE_ENV === "production",
@@ -82,25 +90,77 @@ export async function saveProduct(f: FormData) {
     (image && (!/^https:\/\/[^\s]+$/.test(image) || image.length > 1500))
   )
     redirect("/admin/dashboard?error=input");
+  const file = f.get("photo");
+  let data: Buffer | undefined;
+  const version = crypto.randomUUID();
+  if (file && typeof file !== "string" && file.size) {
+    try {
+      if (file.size > 3145728) throw Error();
+      const img = sharp(Buffer.from(await file.arrayBuffer()), {
+        limitInputPixels: 30000000,
+      });
+      const meta = await img.metadata();
+      if (
+        !["jpeg", "png", "webp"].includes(meta.format) ||
+        (meta.pages || 1) > 1
+      )
+        throw Error();
+      data = await img
+        .rotate()
+        .resize(1200, 1200, { fit: "inside", withoutEnlargement: true })
+        .webp({ quality: 82 })
+        .toBuffer();
+    } catch {
+      redirect("/admin/dashboard?error=photo");
+    }
+  }
+  const url = data ? "/api/photo?v=" + version : image;
   const values = [
     field(f, "name"),
     field(f, "category", 50),
     price,
     stock,
     String(f.get("description") || "").slice(0, 1500),
-    image ? [image] : [],
+    url ? [url] : [],
   ];
-  if (f.get("id")) {
-    const updated = await pool().query(
-      "update products set name=$1,category=$2,price=$3,stock=$4,description=$5,images=$6 where id=$7 and stock=$8",
-      [...values, f.get("id"), f.get("previous")],
-    );
-    if (!updated.rowCount) redirect("/admin/dashboard?error=stale");
-  } else
-    await pool().query(
-      "insert into products(name,category,price,stock,description,images) values($1,$2,$3,$4,$5,$6)",
-      values,
-    );
+  const client = await pool().connect();
+  let stale = false;
+  try {
+    await client.query("BEGIN");
+    const [saved] = (
+      f.get("id")
+        ? await client.query(
+            "update products set name=$1,category=$2,price=$3,stock=$4,description=$5,images=case when $9 and images[1] like '/api/photo?%' then images else $6::text[] end where id=$7 and stock=$8 returning id,images",
+            [
+              ...values,
+              f.get("id"),
+              f.get("previous"),
+              !url && !f.has("remove"),
+            ],
+          )
+        : await client.query(
+            "insert into products(name,category,price,stock,description,images) values($1,$2,$3,$4,$5,$6) returning id,images",
+            values,
+          )
+    ).rows;
+    if (!saved) stale = true;
+    else if (data)
+      await client.query(
+        "insert into product_photos(product_id,version,data) values($1,$2,$3) on conflict(product_id) do update set version=excluded.version,data=excluded.data",
+        [saved.id, version, data],
+      );
+    else if (!saved.images?.[0]?.startsWith("/api/photo?"))
+      await client.query("delete from product_photos where product_id=$1", [
+        saved.id,
+      ]);
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK");
+    throw e;
+  } finally {
+    client.release();
+  }
+  if (stale) redirect("/admin/dashboard?error=stale");
   revalidatePath("/", "layout");
   redirect("/admin/dashboard");
 }

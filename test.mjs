@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import assert from "node:assert/strict";
 import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
@@ -25,6 +26,7 @@ const server = spawn(
     stdio: "inherit",
     env: {
       ...process.env,
+      ELAK_TEST: "1",
       DATABASE_URL: "postgresql://postgres@127.0.0.1:55438/postgres",
       SESSION_SECRET: randomUUID() + randomUUID(),
       BANK_NAME: "Example Bank",
@@ -68,12 +70,25 @@ try {
     stock: "2",
   }))
     await fill(k, v);
+  await p.locator("[name=photo]").setInputFiles({
+    name: "photo.png",
+    mimeType: "image/png",
+    buffer: await sharp({
+      create: { width: 80, height: 60, channels: 3, background: "green" },
+    })
+      .png()
+      .toBuffer(),
+  });
   await click("Save product");
   await p.getByText(/Test bag · 2/).waitFor();
   console.log("PASS staff login, protected dashboard, product creation");
   await click("Sign out");
   await p.waitForURL(origin + "/");
   await visit("/category?category=Travel");
+  const photo = p.getByRole("img", { name: "Test bag" });
+  await photo.waitFor();
+  assert.equal(await photo.evaluate((i) => i.naturalWidth), 80);
+  console.log("PASS image upload, database storage and public rendering");
   await p.getByText("Test bag").click();
   await p.waitForURL("**/product?id=*");
   await click("Add to cart");

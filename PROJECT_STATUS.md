@@ -19,3 +19,6 @@ Node 24 on Windows. Production webpack build, TypeScript and ESLint passed. Fina
 3. Confirm store contact details, inventory, delivery charges, cancellation policy, bank details and preorder lead times. Current stock represents available units or preorder slots. No variant pricing, waitlists, automatic expiry, outbound notifications or bank API reconciliation. Use one product per variant. Review inactive reservations manually.
 4. Before launch, test backup recovery, review privacy and retention, add monitoring and run staging acceptance checks. Larger catalogs will need server-side filtering and pagination. Obtain production approval before deployment.
 
+## Preview update
+
+Free Neon linked to Preview only. Direct photo upload and image delivery added. Local browser suite passed including stored image rendering. No real inventory provided yet. Preview checkout needs receiving details. No production release or merge.

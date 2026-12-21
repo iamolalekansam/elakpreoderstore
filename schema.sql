@@ -13,4 +13,6 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS reference uuid NOT NULL DEFAULT gen_
 CREATE UNIQUE INDEX IF NOT EXISTS orders_reference ON orders(reference);
 CREATE TABLE IF NOT EXISTS admin_users(id serial PRIMARY KEY,email text NOT NULL UNIQUE,hashed_password text NOT NULL);
 CREATE TABLE IF NOT EXISTS attempts(bucket text PRIMARY KEY, hits integer NOT NULL, expires timestamptz NOT NULL);
+CREATE TABLE IF NOT EXISTS product_photos(product_id integer PRIMARY KEY REFERENCES products(id) ON DELETE CASCADE, version uuid NOT NULL UNIQUE, data bytea NOT NULL);
 COMMIT;
+

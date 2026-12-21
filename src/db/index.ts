@@ -5,7 +5,7 @@ export function database() {
   if (!process.env.DATABASE_URL) throw Error("Missing database configuration");
   const pool = (cache.elak ??= new Pool({
     connectionString: process.env.DATABASE_URL,
-    max: 3,
+    max: process.env.ELAK_TEST === "1" ? 1 : 3,
     connectionTimeoutMillis: 5000,
     idleTimeoutMillis: 10000,
   }));

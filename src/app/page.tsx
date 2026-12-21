@@ -14,7 +14,10 @@ export default async function Shop({
   const { category, q, id } = await searchParams;
   const list = await Promise.resolve()
     .then(() => database().select().from(products).orderBy(products.name))
-    .catch(() => null);
+    .catch((e) => {
+      console.error("Catalogue unavailable", e?.code, e?.cause?.code);
+      return null;
+    });
   const shown = list?.filter(
     (p) =>
       (!id || String(p.id) === id) &&
