@@ -9,7 +9,9 @@
     "typecheck": "tsc --noEmit",
     "setup": "node setup.mjs",
     "test": "node test.mjs",
-    "test:checkout": "node test-checkout.mjs"
+    "test:checkout": "node test-checkout.mjs",
+    "test:catalogue": "node test-catalogue.mjs",
+    "test:catalogue-preview": "node test-catalogue-preview.mjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

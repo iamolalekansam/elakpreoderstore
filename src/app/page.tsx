@@ -4,6 +4,7 @@ import { products } from "@/db/schema";
 import { money } from "@/store";
 import Link from "next/link";
 import { Add } from "./basket";
+import openingCatalogue from "../../catalogue.json";
 import { ArrowLeft, ArrowRight, PackageOpen, Search, ShoppingBag, Wallet, Truck } from "lucide-react";
 export const dynamic = "force-dynamic";
 export default async function Shop({
@@ -12,12 +13,19 @@ export default async function Shop({
   searchParams: Promise<{ category?: string; q?: string; id?: string }>;
 }) {
   const { category, q, id } = await searchParams;
-  const list = await Promise.resolve()
+  const dbList = await Promise.resolve()
     .then(() => database().select().from(products).orderBy(products.name))
     .catch((e) => {
       console.error("Catalogue unavailable", e?.code, e?.cause?.code);
       return null;
     });
+  // On a branch preview without inventory, display the supplied catalogue read-only.
+  // Do not mask database outages in production or allow these preview IDs at checkout.
+  const readOnlyPreview = process.env.VERCEL_ENV === "preview" && (!dbList || dbList.length === 0);
+  const list = readOnlyPreview ? openingCatalogue.map((p, index) => ({
+    id: -(index + 1), name: p.name, price: p.price, category: p.category,
+    description: p.description, images: [p.image], stock: 0,
+  })) : dbList;
   const shown = list?.filter(
     (p) =>
       (!id || String(p.id) === id) &&
@@ -39,7 +47,7 @@ export default async function Shop({
             <div className="hero-content">
               <p className="eyebrow">ELAK STORE</p>
               <h1>Find something<br />{" "}worth waiting for<span>.</span></h1>
-              <p>Explore our collection, reserve your favourites and pay by bank transfer.</p>
+              <p>Discover our collection. Delivery is included in every listed price. <Link href="/contact">Contact us to confirm delivery timeline.</Link></p>
               <form className="search-form" action="/category">
                 {category && <input type="hidden" name="category" value={category} />}
                 <Search size={20} aria-hidden="true" />
@@ -65,6 +73,7 @@ export default async function Shop({
           </nav>
         </>
       )}
+      {(readOnlyPreview || (list && list.length > 0 && list.every((p) => p.stock === 0))) && <p className="catalogue-notice" role="status">Preorders will open when quantities are confirmed.</p>}
       {!list ? (
         <div className="empty-state"><PackageOpen size={40} /><h2>Catalogue unavailable</h2><p>Please try again later.</p></div>
       ) : !shown?.length ? (
@@ -82,9 +91,11 @@ export default async function Shop({
                 {p.images?.[0] ? <Image width={720} height={576} unoptimized referrerPolicy="no-referrer" loading="lazy" alt={p.name} src={p.images[0]} /> : <PackageOpen size={56} aria-hidden="true" />}
               </Link>
               <div className="product-info">
-                <div className="product-meta"><small>{p.category}</small><span className={"stock " + (!p.stock ? "sold" : "")}>{p.stock ? p.stock + " available" : "Sold out"}</span></div>
+                <div className="product-meta"><small>{p.category}</small><span className={"stock " + (!p.stock ? "sold" : "")}>{p.stock ? p.stock + " available" : "Preorders closed"}</span></div>
                 <Link href={"/product?id=" + p.id}><h2>{p.name}</h2></Link>
                 <p className="product-price">{money(p.price)}</p>
+                <small className="delivery-note">Delivery included</small>
+                {id && <p><Link href="/contact">Contact us to confirm delivery timeline</Link>.</p>}
                 {id && p.description && <p className="description">{p.description}</p>}
                 <div className="product-action"><Add product={{ id: p.id, name: p.name, price: p.price, quantity: 1 }} stock={p.stock} /></div>
               </div>

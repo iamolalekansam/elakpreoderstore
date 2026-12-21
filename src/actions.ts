@@ -131,7 +131,7 @@ export async function saveProduct(f: FormData) {
     const [saved] = (
       f.get("id")
         ? await client.query(
-            "update products set name=$1,category=$2,price=$3,stock=$4,description=$5,images=case when $9 and images[1] like '/api/photo?%' then images else $6::text[] end where id=$7 and stock=$8 returning id,images",
+            "update products set name=$1,category=$2,price=$3,stock=$4,description=$5,images=case when $9 and (images[1] like '/api/photo?%' or images[1] like '/products/%') then images else $6::text[] end where id=$7 and stock=$8 returning id,images",
             [
               ...values,
               f.get("id"),

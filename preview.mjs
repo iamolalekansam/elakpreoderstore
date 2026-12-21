@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import pg from "pg";
+import { seedCatalogue } from "./seed-catalogue.mjs";
 if (
   process.env.VERCEL_ENV === "preview" &&
   process.env.VERCEL_GIT_COMMIT_REF === "development" &&
@@ -9,6 +10,7 @@ if (
   const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
   await client.connect();
   try {
+    await seedCatalogue(client);
     await client.query(
       "CREATE TABLE IF NOT EXISTS preview_sessions(id integer PRIMARY KEY CHECK(id=1),secret text NOT NULL)",
     );

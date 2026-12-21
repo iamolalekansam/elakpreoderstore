@@ -1,0 +1,34 @@
+[
+  {
+    "key": "food-chopper",
+    "name": "Food Chopper",
+    "price": 6200,
+    "category": "Kitchen & Home",
+    "description": "Manual push-style food chopper with a clear bowl.",
+    "image": "/products/food-chopper.webp"
+  },
+  {
+    "key": "kids-tricycle",
+    "name": "Kids Tricycle",
+    "price": 50000,
+    "category": "Kids",
+    "description": "Red and blue children's pedal tricycle with a rear basket.",
+    "image": "/products/kids-tricycle.webp"
+  },
+  {
+    "key": "plate-rack-90cm",
+    "name": "Plate Rack – 90 cm",
+    "price": 65000,
+    "category": "Kitchen & Home",
+    "description": "90 cm kitchen plate rack with storage compartments and utensil holders.",
+    "image": "/products/plate-rack-90cm.webp"
+  },
+  {
+    "key": "water-bottle-950ml",
+    "name": "Water Bottle – 950 ml",
+    "price": 7500,
+    "category": "Drinkware",
+    "description": "950 ml water bottle with a carrying strap. Contact us to confirm colour availability.",
+    "image": "/products/water-bottle-950ml.webp"
+  }
+]

@@ -35,7 +35,7 @@ export function Add({ product, stock }: { product: Item; stock: number }) {
           set("Added · View cart");
         }}
       >
-        {stock ? "Add to cart" : "Sold out"}
+        {stock ? "Add to cart" : "Preorders closed"}
       </button>{" "}
       <Link aria-live="polite" href="/cart">
         {message}
@@ -95,6 +95,7 @@ export default function Basket({ pay = false }: { pay?: boolean }) {
       <h2>
         Total {money(items.reduce((s, i) => s + i.quantity * i.price, 0))}
       </h2>
+      <p>Delivery is included. <Link href="/contact">Contact us to confirm delivery timeline.</Link></p>
       {pay ? (
         <form action={checkout}>
           <input type="hidden" name="items" value={JSON.stringify(items)} />

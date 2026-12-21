@@ -41,3 +41,13 @@ The development branch on Vercel Preview runs preview.mjs before building agains
 ## Checkout retries
 
 Checkout validates item ID, price, quantity, customer details, and receipt format before taking a database connection. An identical retry with the same receipt reference returns the existing order, without reserving stock twice. A different order cannot reuse that reference. The transaction locks on the reference and updates stock in product-ID order; rollback restores stock if any item fails validation. Customers should use the existing receipt rather than creating a second order after a successful reservation.
+
+## Opening catalogue
+
+The four owner-supplied product photos are in public/products; catalogue.json holds the names, specifications, whole-naira prices and categories. Delivery is included in the listed prices. Delivery timelines must be confirmed with the store.
+
+All four start with zero available preorder slots. To import them into a configured database, run `npm run setup -- --catalogue`. The isolated development-branch preview also imports them at build time. The catalogue import is idempotent by catalog_key; existing names and previously imported products are not overwritten. Staff can set preorder quantities and update prices or images from the dashboard when ready. A branch preview without accessible or populated inventory can display the four products read-only from the supplied catalogue; this does not create database records or enable ordering. Production must use an initialized database.
+
+Store contact defaults are the owner-supplied public business phone/address. Optionally override STORE_PHONE and STORE_ADDRESS in Vercel. Set BANK_NAME, BANK_ACCOUNT_NAME and BANK_ACCOUNT_NUMBER securely in Vercel environment variables, never in the public repository. No payment occurs automatically. Confirm receipt against the bank statement before marking an order Paid.
+
+Run `npm run test:catalogue` to check catalogue import, zero stock, images and idempotency, and `npm run test:catalogue-preview` with port 3330 free and Chromium available to check the read-only preview and contact page.

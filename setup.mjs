@@ -2,6 +2,7 @@ import pg from "pg";
 import bcrypt from "bcryptjs";
 import { readFile } from "node:fs/promises";
 import dotenv from "dotenv";
+import { seedCatalogue } from "./seed-catalogue.mjs";
 dotenv.config({ path: ".env.local", quiet: true });
 const { DATABASE_URL, ADMIN_EMAIL, ADMIN_PASSWORD } = process.env;
 if (!DATABASE_URL) throw Error("Set DATABASE_URL");
@@ -9,6 +10,7 @@ const client = new pg.Client({ connectionString: DATABASE_URL });
 await client.connect();
 try {
   await client.query(await readFile("schema.sql", "utf8"));
+  if (process.argv.includes("--catalogue")) await seedCatalogue(client);
   if (process.argv.includes("--admin")) {
     if (
       !ADMIN_EMAIL?.includes("@") ||
