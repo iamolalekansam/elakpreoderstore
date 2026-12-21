@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { PGlite } from '@electric-sql/pglite';
 import { prepareProduction } from './production.mjs';
+import { supabaseConnection } from './src/db/supabase-tls.mjs';
+import { X509Certificate } from 'node:crypto';
+import pg from 'pg';
+const tls = supabaseConnection('postgresql://fake:fake@db.example.test:5432/postgres?sslmode=require');
+const pgClient = new pg.Client(tls);
+assert.equal(pgClient.connectionParameters.ssl.rejectUnauthorized,true);
+assert.ok(pgClient.connectionParameters.ssl.ca.some(pem=>new X509Certificate(pem).fingerprint256==='80:70:25:AD:50:D4:ED:21:9D:2C:9C:7D:29:9C:00:4F:82:4E:B0:0C:F7:F6:5A:FE:F6:07:D0:7B:72:E6:CA:FA'));
+assert.equal(new URL(tls.connectionString).searchParams.has('sslmode'),false);
+console.log('PASS trusted CA and strict hostname verification configuration');
 const db = await PGlite.create();
 try {
   await db.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role; ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role; ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;');

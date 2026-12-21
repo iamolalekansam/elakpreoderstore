@@ -1,5 +1,6 @@
 import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
+import { supabaseConnection } from "./supabase-tls.mjs";
 const cache = globalThis as typeof globalThis & { elak?: Pool };
 export function database() {
   const connectionString = process.env.VERCEL_ENV === "production"
@@ -8,7 +9,8 @@ export function database() {
   if (!connectionString) throw Error("Missing database configuration");
   if (!cache.elak) {
     cache.elak = new Pool({
-      connectionString,
+      ...(process.env.VERCEL_ENV === "production" && process.env.ELAK_STORE_POSTGRES_URL
+        ? supabaseConnection(connectionString) : { connectionString }),
       max: process.env.ELAK_TEST === "1" ? 1 : 3,
       connectionTimeoutMillis: 5000,
       idleTimeoutMillis: 10000,

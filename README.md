@@ -51,3 +51,5 @@ All four start with zero available preorder slots. To import them into a configu
 Store contact defaults are the owner-supplied public business phone/address. Optionally override STORE_PHONE and STORE_ADDRESS in Vercel. Set BANK_NAME, BANK_ACCOUNT_NAME and BANK_ACCOUNT_NUMBER securely in Vercel environment variables, never in the public repository. No payment occurs automatically. Confirm receipt against the bank statement before marking an order Paid.
 
 Run `npm run test:catalogue` to check catalogue import, zero stock, images and idempotency, and `npm run test:catalogue-preview` with port 3330 free and Chromium available to check the read-only preview and contact page.
+
+The production Supabase connection includes the public Supabase Root 2021 CA, retrieved from the project Database Settings, and preserves strict certificate and hostname verification. Never disable certificate verification to resolve a TLS error.

@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import pg from "pg";
 import { seedCatalogue } from "./seed-catalogue.mjs";
+import { supabaseConnection } from "./src/db/supabase-tls.mjs";
 
 // Production setup is opt-in and uses the store's dedicated production database.
 // It never reads preview credentials or creates a default administrator.
@@ -39,7 +40,7 @@ if (process.env.VERCEL_ENV === "production" && process.env.ELAK_PRODUCTION_SETUP
   if (!ELAK_STORE_POSTGRES_URL || !SESSION_SECRET || SESSION_SECRET.length < 32 || !BANK_NAME || !BANK_ACCOUNT_NAME || !/^\d{10}$/.test(BANK_ACCOUNT_NUMBER || "")) {
     throw Error("Missing required production-only settings");
   }
-  const client = new pg.Client({ connectionString: ELAK_STORE_POSTGRES_URL, connectionTimeoutMillis: 10000 });
+  const client = new pg.Client({ ...supabaseConnection(ELAK_STORE_POSTGRES_URL), connectionTimeoutMillis: 10000 });
   try {
     await client.connect();
     await prepareProduction(client);
