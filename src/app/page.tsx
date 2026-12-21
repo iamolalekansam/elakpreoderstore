@@ -4,7 +4,7 @@ import { products } from "@/db/schema";
 import { money } from "@/store";
 import Link from "next/link";
 import { Add } from "./basket";
-import { PackageOpen } from "lucide-react";
+import { ArrowLeft, ArrowRight, PackageOpen, Search, ShoppingBag, Wallet, Truck } from "lucide-react";
 export const dynamic = "force-dynamic";
 export default async function Shop({
   searchParams,
@@ -24,80 +24,70 @@ export default async function Shop({
       (!category || category === p.category) &&
       (!q || p.name.toLowerCase().includes(q.toLowerCase())),
   );
+  const categories = Array.from(new Set(list?.map((p) => p.category)));
+  const categoryURL = (c?: string) => {
+    const params = new URLSearchParams();
+    if (c) params.set("category", c);
+    if (q) params.set("q", q);
+    return "/category" + (params.size ? "?" + params.toString() : "");
+  };
   return (
-    <main>
-      {!id && (
+    <main className="shop-main">
+      {id ? <Link className="back-link" href="/category"><ArrowLeft size={17} /> Back to catalogue</Link> : (
         <>
-          <section>
-            <small>ELAK MULTIPURPOSE VENTURES LTD.</small>
-            <h1>Shop the collection</h1>
-            <form action="/category">
-              <input
-                aria-label="Search products"
-                name="q"
-                placeholder="Search products"
-                defaultValue={q}
-              />
-              <button>Search</button>
-            </form>
+          <section className="shop-hero">
+            <div className="hero-content">
+              <p className="eyebrow">ELAK STORE</p>
+              <h1>Find something<br />{" "}worth waiting for<span>.</span></h1>
+              <p>Explore our collection, reserve your favourites and pay by bank transfer.</p>
+              <form className="search-form" action="/category">
+                {category && <input type="hidden" name="category" value={category} />}
+                <Search size={20} aria-hidden="true" />
+                <input aria-label="Search products" name="q" placeholder="Search the collection" defaultValue={q} />
+                <button>Search</button>
+              </form>
+            </div>
+            <div className="hero-guide">
+              <h2>How to order</h2>
+              <div><ShoppingBag size={24} /><span><strong>Choose your items</strong><small>Add available products to your cart.</small></span></div>
+              <div><Wallet size={24} /><span><strong>Reserve & transfer</strong><small>Get your order reference and bank details.</small></span></div>
+              <div><Truck size={24} /><span><strong>Track your order</strong><small>Staff confirm payment and update your status.</small></span></div>
+            </div>
           </section>
-          <nav>
-            <Link href="/category">All products</Link>
-            {Array.from(new Set(list?.map((p) => p.category))).map((c) => (
-              <Link
-                key={c}
-                href={"/category?category=" + encodeURIComponent(c)}
-              >
-                {c}
-              </Link>
-            ))}
+          <div className="catalogue-heading">
+            <h2>{category || "Shop the collection"}</h2>
+            {list && <p>{shown?.length ?? 0} {(shown?.length ?? 0) === 1 ? "product" : "products"}</p>}
+          </div>
+          <nav className="category-tabs" aria-label="Product categories">
+            <Link aria-current={!category ? "page" : undefined} href={categoryURL()}>All products</Link>
+            {categories.map((c) => <Link key={c} aria-current={category === c ? "page" : undefined} href={categoryURL(c)}>{c}</Link>)}
+            {(q || category) && <Link className="clear-filter" href="/category">Clear filters</Link>}
           </nav>
         </>
       )}
       {!list ? (
-        <p>Our catalogue is temporarily unavailable. Please try again later.</p>
+        <div className="empty-state"><PackageOpen size={40} /><h2>Catalogue unavailable</h2><p>Please try again later.</p></div>
       ) : !shown?.length ? (
-        <p>
-          {list.length
-            ? "No matching products."
-            : "New products are coming soon."}
-        </p>
+        <div className="empty-state">
+          <PackageOpen size={44} />
+          <h2>{list.length ? "No matching products" : "New products are coming soon"}</h2>
+          <p>{list.length ? "Try a different search or explore all products." : "Check back to see our latest arrivals."}</p>
+          {list.length > 0 && <Link className="button" href="/category">Browse all <ArrowRight size={16} /></Link>}
+        </div>
       ) : (
-        <div className={id ? "detail" : "grid"}>
+        <div className={id ? "detail" : "product-grid"}>
           {shown.map((p) => (
-            <article key={p.id}>
-              <Link href={"/product?id=" + p.id}>
-                <div className="photo">
-                  {p.images?.[0] ? (
-                    <Image
-                      width={720}
-                      height={576}
-                      unoptimized
-                      referrerPolicy="no-referrer"
-                      loading="lazy"
-                      alt={p.name}
-                      src={p.images[0]}
-                    />
-                  ) : (
-                    <PackageOpen size={60} />
-                  )}
-                </div>
-                <small>{p.category}</small>
-                <h2>{p.name}</h2>
+            <article className={id ? "product-detail" : "product-card"} key={p.id}>
+              <Link className="photo" href={"/product?id=" + p.id} aria-label={"View " + p.name}>
+                {p.images?.[0] ? <Image width={720} height={576} unoptimized referrerPolicy="no-referrer" loading="lazy" alt={p.name} src={p.images[0]} /> : <PackageOpen size={56} aria-hidden="true" />}
               </Link>
-              {id && <p>{p.description}</p>}
-              <p>
-                {money(p.price)} · {p.stock} available
-              </p>
-              <Add
-                product={{
-                  id: p.id,
-                  name: p.name,
-                  price: p.price,
-                  quantity: 1,
-                }}
-                stock={p.stock}
-              />
+              <div className="product-info">
+                <div className="product-meta"><small>{p.category}</small><span className={"stock " + (!p.stock ? "sold" : "")}>{p.stock ? p.stock + " available" : "Sold out"}</span></div>
+                <Link href={"/product?id=" + p.id}><h2>{p.name}</h2></Link>
+                <p className="product-price">{money(p.price)}</p>
+                {id && p.description && <p className="description">{p.description}</p>}
+                <div className="product-action"><Add product={{ id: p.id, name: p.name, price: p.price, quantity: 1 }} stock={p.stock} /></div>
+              </div>
             </article>
           ))}
         </div>

@@ -8,7 +8,8 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "setup": "node setup.mjs",
-    "test": "node test.mjs"
+    "test": "node test.mjs",
+    "test:checkout": "node test-checkout.mjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
@@ -38,4 +39,3 @@
     "typescript": "5.9.3"
   }
 }
-

@@ -2,7 +2,7 @@ import Photo from "./photo";
 import { logout, requireAdmin, saveProduct, transition } from "@/actions";
 import { database } from "@/db";
 import { orders, products } from "@/db/schema";
-import { desc } from "drizzle-orm";
+import { desc, sql } from "drizzle-orm";
 import { money, type Item } from "@/store";
 export default async function Dashboard({
   searchParams,
@@ -11,9 +11,10 @@ export default async function Dashboard({
 }) {
   await requireAdmin();
   const { error, page } = await searchParams;
-  const n = Math.max(1, parseInt(page || "1") || 1);
+  const n = Math.min(100000, Math.max(1, parseInt(page || "1", 10) || 1));
   const db = database();
   const list = await db.select().from(products).orderBy(products.name);
+  const [{ total, pending }] = (await db.execute<{total: number; pending: number}>(sql`select count(*)::int as total, count(*) filter (where status = 'Pending Payment')::int as pending from orders`)).rows;
   const sales = await db
     .select()
     .from(orders)
@@ -21,21 +22,29 @@ export default async function Dashboard({
     .limit(25)
     .offset((n - 1) * 25);
   return (
-    <main>
-      <form action={logout}>
-        <button>Sign out</button>
-      </form>
-      <h1>Orders</h1>
+    <main className="admin-main">
+      <div className="admin-heading">
+        <div><p className="eyebrow">ELAK STORE · ADMIN</p><h1>Store dashboard</h1><p>Manage products, payments and fulfilment.</p></div>
+        <form action={logout}><button>Sign out</button></form>
+      </div>
+      <div className="admin-stats">
+        <div className="stat"><p>Total orders</p><strong>{total}</strong></div>
+        <div className="stat"><p>Awaiting payment</p><strong>{pending}</strong></div>
+        <div className="stat"><p>Products in catalogue</p><strong>{list.length}</strong></div>
+      </div>
+      <nav className="admin-nav" aria-label="Dashboard sections"><a href="#orders">Orders</a><a href="#inventory">Inventory</a></nav>
+      <div className="admin-columns">
+      <section className="admin-panel" id="orders">
+      <div className="panel-title"><h2>Orders</h2></div>
       <p>
         Mark paid only after matching the reference and amount in your bank
         statement. Cancelling releases stock.
       </p>
+      {sales.length === 0 && <div className="admin-empty">No orders on this page.</div>}
       {sales.map((o) => (
-        <article key={o.id}>
-          <b>
-            {o.status} · {money(o.total)}
-          </b>
-          <p>
+        <article className="order-card" key={o.id}>
+          <div className="order-top"><b className={"status-pill " + (o.status === "Pending Payment" ? "pending" : o.status === "Cancelled" ? "cancelled" : "")}>{o.status} · {money(o.total)}</b></div>
+          <p className="order-ref">
             {o.reference} · {o.createdAt?.toISOString()}
           </p>
           <p>
@@ -63,9 +72,13 @@ export default async function Dashboard({
           </form>
         </article>
       ))}
+      <div className="pagination">
       {n > 1 && <a href={"?page=" + (n - 1)}>Newer orders </a>}
       {sales.length === 25 && <a href={"?page=" + (n + 1)}>Older orders</a>}
-      <h1>Inventory</h1>
+      </div>
+      </section>
+      <section className="admin-panel" id="inventory"><div className="panel-title"><h2>Inventory</h2></div>
+      <p>Upload product photos, manage prices and update available preorder units.</p>
       {error && (
         <p role="alert">
           {error === "photo"
@@ -74,7 +87,7 @@ export default async function Dashboard({
         </p>
       )}
       {[undefined, ...list].map((p) => (
-        <details key={p?.id || 0}>
+        <details className="inventory-item" key={p?.id || 0}>
           <summary>
             {p ? p.name + " · " + p.stock + " available" : "＋ Add product"}
           </summary>
@@ -131,6 +144,8 @@ export default async function Dashboard({
           </form>
         </details>
       ))}
+      </section>
+      </div>
     </main>
   );
 }

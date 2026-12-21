@@ -10,20 +10,26 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
       <body>
-        <header>
-          <Link href="/">Elak Store</Link>
-          <nav>
-            <Link href="/category">Shop</Link>
-            <Link href="/contact">Contact</Link>
-            <Link href="/cart">
-              <ShoppingBag size={17} /> Cart
+        <header className="site-header">
+          <div className="header-inner">
+            <Link className="brand" href="/">
+              <span className="brand-mark" aria-hidden="true">E</span>
+              <span>Elak<span className="brand-accent">.</span><small>PREORDER STORE</small></span>
             </Link>
-          </nav>
+            <nav aria-label="Main navigation">
+              <Link href="/category">Shop</Link>
+              <Link href="/contact">Contact</Link>
+              <Link className="cart-link" href="/cart"><ShoppingBag size={19} /> Cart</Link>
+            </nav>
+          </div>
         </header>
         {children}
-        <footer>
-          Elak Multipurpose Ventures Ltd.{" "}
-          <Link href="/admin/login">Staff login</Link>
+        <footer className="site-footer">
+          <div><strong>Elak Store</strong><p>Elak Multipurpose Ventures Ltd.</p></div>
+          <nav aria-label="Footer navigation">
+            <Link href="/contact">Help with an order</Link>
+            <Link href="/admin/login">Staff login</Link>
+          </nav>
         </footer>
       </body>
     </html>

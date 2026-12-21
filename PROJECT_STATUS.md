@@ -22,3 +22,13 @@ Node 24 on Windows. Production webpack build, TypeScript and ESLint passed. Fina
 ## Preview update
 
 Free Neon linked to Preview only. Direct photo upload and image delivery added. Local browser suite passed including stored image rendering. No real inventory provided yet. Preview checkout needs receiving details. No production release or merge.
+
+## Redesign and reliability update — 21 December 2026
+
+Owner selected manual Nigerian bank transfer and redesign of the storefront and staff dashboard. This follow-up keeps the established product, checkout, image upload, staff login and order-status flows. It introduces a responsive branded catalogue with search and category controls, accessible stock labels and a two-panel dashboard with database-backed order and inventory counts. Actual product photography must be supplied by the store; tests use fictional inventory and no demo records are committed.
+
+Checkout now validates all item fields before stock allocation and supports exact idempotent retries using the existing receipt reference. Conflicting replays are rejected, price and quantity changes roll back, and expired rate-limit buckets reset atomically. Added browser-independent PGlite regression tests for replay, mismatched reference, sold-out stock and multi-item rollback; expanded Playwright layout checks for 390px and 1366px.
+
+Linux Node 24 verification: dependency install, lint, production build, type checking, PGlite checkout regression tests, headless Chromium browser suite and npm audit. Both desktop and mobile storefront/dashboard layouts manually inspected using screenshots from the fictional test database. The browser suite verified protected staff login, product creation and photo rendering, altered-price rollback, customer checkout and receipt, fulfilment, cancellation and no horizontal overflow at the tested sizes. No live payments, production database or hosted preview authentication were tested in this update.
+
+Release still requires review of this follow-up branch, Vercel access and preview verification, real merchant receiving details and catalog/lead-time/delivery policies. Staging must verify concurrency against managed PostgreSQL, staff authentication and independent client rate limits. Production merge and deployment require owner approval.

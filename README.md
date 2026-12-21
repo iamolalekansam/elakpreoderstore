@@ -8,12 +8,12 @@ Next.js App Router storefront for Elak Multipurpose Ventures Ltd. Prices are who
 2. Set DATABASE_URL to the provider's PostgreSQL connection string. Use TLS for remote connections and a pooled URL for the deployed app. Set SESSION_SECRET to an independently generated random secret of at least 32 characters. Generate it with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`.
 3. Set BANK_NAME, BANK_ACCOUNT_NAME, BANK_ACCOUNT_NUMBER (10 digits) and STORE_EMAIL. Only use public receiving details intended for customers. Never enter a PIN, card details or banking credentials.
 4. Run `npm run setup` against an empty database. The SQL is repeatable for this schema. For an existing database first back up and review column types and order item format. Use a direct database URL for schema changes if required. Temporarily set ADMIN_EMAIL and ADMIN_PASSWORD (14 characters minimum, 72 bytes maximum) locally, run `npm run setup -- --admin` once and remove both variables. Never commit .env.local.
-5. Run `npm run dev` and open http://localhost:3000/admin/login. Create products with public HTTPS image URLs. Use zero stock to suspend ordering. The checkout total is the sum of product prices. Include delivery in pricing if applicable.
+5. Run `npm run dev` and open http://localhost:3000/admin/login. Create products with uploaded photos or public HTTPS image URLs. Use zero stock to suspend ordering. The checkout total is the sum of product prices. Include delivery in pricing if applicable.
 6. Customers can bookmark their receipt URL. Treat it as a private link. Staff should match transfer narration and amount in the bank statement, then mark Paid, Dispatched and Delivered. Cancel unpaid orders to release stock. Confirm no funds arrived before cancellation. Reservations have no automatic expiry.
 
 ## Validation
 
-Run `npm run lint`, `npm run typecheck`, `npm audit` and `npm run build`. For the integration suite run `npx playwright install chromium` or set CHROME_PATH to a local Chrome executable. Run `node test.mjs` with ports 3329 and 55438 free. The suite uses isolated in-memory PostgreSQL and fictional payment details.
+Run `npm run lint`, `npm run typecheck`, `npm audit` and `npm run build`. For the integration suite run `npx playwright install chromium` or set CHROME_PATH to a local Chrome executable. Run `npm run test:checkout` with port 55439 free to validate order retries and rollback without a browser. Run `npm test` with ports 3329 and 55438 free. The suites use isolated PGlite PostgreSQL and fictional payment details. Optionally set ELAK_SCREENSHOT_DIR to an existing directory to capture mobile and desktop layouts during the browser suite. Real managed PostgreSQL concurrency remains a staging check.
 
 ## Vercel preview and release
 
@@ -37,3 +37,7 @@ After owner approval only, provision isolated production settings and backups, a
 Sign in at /admin/login and choose Inventory → Add product. Choose a JPG, PNG or WebP image up to 3 MB and 30 megapixels, or provide an HTTPS URL. Uploaded photos are resized to fit 1200 pixels, encoded to WebP and stored separately in PostgreSQL. Photos are readable by visitors with storefront access. Only upload product images intended for publication. Use zero units for display-only items. Edit a product by opening its name under Inventory.
 
 The development branch on Vercel Preview runs preview.mjs before building against the isolated Preview database. It applies additive schema changes and stores an independent random session key when needed. PREVIEW_ADMIN_VERIFIER is an optional branch-only base64url encoded bcrypt cost-12 verifier that seeds a staff account only when no admins exist. It does not rotate existing credentials. Production uses the manual setup above.
+
+## Checkout retries
+
+Checkout validates item ID, price, quantity, customer details, and receipt format before taking a database connection. An identical retry with the same receipt reference returns the existing order, without reserving stock twice. A different order cannot reuse that reference. The transaction locks on the reference and updates stock in product-ID order; rollback restores stock if any item fails validation. Customers should use the existing receipt rather than creating a second order after a successful reservation.
