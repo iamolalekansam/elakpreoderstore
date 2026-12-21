@@ -12,6 +12,7 @@
     "test:checkout": "node test-checkout.mjs",
     "test:catalogue": "node test-catalogue.mjs",
     "test:production": "node test-production.mjs",
+    "test:admin-setup": "node test-admin-setup.mjs",
     "test:catalogue-preview": "node test-catalogue-preview.mjs"
   },
   "dependencies": {

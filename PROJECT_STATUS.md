@@ -44,3 +44,9 @@ Authenticated Vercel project settings confirmed DATABASE_URL is scoped to Previe
 ## Owner-approved production catalogue release
 
 Owner approved publishing the latest store at the public Vercel domain with all preorder quantities closed. Production-only receiving settings and a new independent session secret were saved in Vercel. The existing dedicated Supabase integration is used in Production; the Preview deployment continues using Neon. The explicit one-time production build flag invokes an additive, transactional schema and catalogue setup, limits database API access, and refuses to open existing active inventory. Staff account provisioning and full production checkout acceptance remain outstanding; no customer payments or reservations are enabled.
+
+## Production catalogue and owner activation
+
+The approved production release is live at the public domain. Verified all four catalogue photos and prices, disabled preorder buttons, and a healthy production database. The original certificate error was resolved with the CA certificate supplied by the Supabase project, without disabling certificate verification. Initial production setup is disabled for future deployments.
+
+Owner confirmed all preorder quantities remain zero and requested a production administrator account with their chosen email. Added a production-only, expiring, one-time activation flow: the owner supplies the issued activation code and chooses a private password. Only the token digest and expiry are configured in Vercel, not committed. Creation is serialized against the staff table and the setup route closes when any administrator exists. Tested wrong codes, mismatched email/password, successful dashboard access, usual staff sign-in, and closed stock in an isolated local database. Owner activation must be completed on the live site before opening orders.

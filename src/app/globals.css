@@ -144,3 +144,13 @@ article, details { background:white; border:1px solid var(--line); border-radius
  .catalogue-controls { margin-top:8px; }
  .catalogue-notice { margin-bottom:12px; padding:9px 12px; }
 }
+
+.staff-auth-main { display:grid; place-items:start center; padding-top:clamp(24px,6vw,72px); }
+.staff-auth-card { width:min(100%,480px); background:#fff; border:1px solid var(--line); border-radius:20px; padding:clamp(22px,5vw,36px); box-shadow:0 12px 42px #192b2609; }
+.staff-auth-card h1 { font-size:clamp(28px,4vw,38px); margin:16px 0 10px; line-height:1.13; }
+.staff-auth-card form { margin-top:24px; gap:16px; }
+.staff-auth-card form button { width:100%; margin-top:6px; }
+.auth-icon { display:grid; place-items:center; width:44px; height:44px; border-radius:12px; background:#e9eee5; color:var(--forest); }
+.auth-error { width:100%; color:#8f2d21; background:#fff3f0; border:1px solid #efd2cc; border-radius:9px; padding:11px 13px; margin:0; font-size:14px; }
+.auth-footer { font-size:14px; text-align:center; margin:20px 0 0; }
+.auth-footer a { color:var(--forest); text-decoration:underline; }

@@ -53,3 +53,7 @@ Store contact defaults are the owner-supplied public business phone/address. Opt
 Run `npm run test:catalogue` to check catalogue import, zero stock, images and idempotency, and `npm run test:catalogue-preview` with port 3330 free and Chromium available to check the read-only preview and contact page.
 
 The production Supabase connection includes the public Supabase Root 2021 CA, retrieved from the project Database Settings, and preserves strict certificate and hostname verification. Never disable certificate verification to resolve a TLS error.
+
+## Production first staff account
+
+An owner-approved first-account activation is available at `/admin/setup` only while the database has no staff account and an unexpired activation configuration is set. Set `ELAK_ADMIN_SETUP_EMAIL`, `ELAK_ADMIN_SETUP_TOKEN_HASH` (SHA-256 of a random 32-character base64url code), and `ELAK_ADMIN_SETUP_EXPIRES_AT` (ISO 8601 timestamp) in the Production environment, then deploy. Share the raw code with the authorised owner only, separately from the URL; do not put it in Git or a URL. The owner enters the code and chooses a private password. Successful activation creates exactly one administrator and automatically closes the setup route. Remove the three settings after activation. The user can edit stock from the dashboard; leave stock at zero until ready to accept preorders.

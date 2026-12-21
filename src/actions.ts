@@ -5,7 +5,8 @@ import { getIronSession } from "iron-session";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { compare } from "bcryptjs";
+import { compare, hash } from "bcryptjs";
+import { setupConfig, verifySetupToken } from "./admin-setup";
 import { bank, type Item } from "./store";
 import { reserveOrder } from "./checkout";
 const pool = () => database().$client;
@@ -52,6 +53,45 @@ async function allowed(action: string) {
     [key],
   );
   return result.rows[0].hits <= 10;
+}
+export async function activateAdmin(f: FormData) {
+  const config = setupConfig();
+  if (!config) redirect("/admin/login");
+  if (!(await allowed("activate"))) redirect("/admin/setup?error=limit");
+  const email = String(f.get("email") || "").trim().toLowerCase();
+  const token = String(f.get("code") || "").trim();
+  const password = String(f.get("password") || "");
+  if (email !== config.email || !verifySetupToken(token, config.digest))
+    redirect("/admin/setup?error=invalid");
+  if (password.length < 14 || Buffer.byteLength(password) > 72 || password !== f.get("confirm"))
+    redirect("/admin/setup?error=password");
+  const verifier = await hash(password, 12);
+  const client = await pool().connect();
+  let adminId: number | undefined;
+  try {
+    await client.query("BEGIN");
+    // Serialize first-account creation: a copied or concurrently submitted
+    // activation code cannot create another staff account after the first.
+    await client.query("LOCK TABLE admin_users IN SHARE ROW EXCLUSIVE MODE");
+    if (config.expires > Date.now()) {
+      const saved = await client.query(
+        "INSERT INTO admin_users(email,hashed_password) SELECT $1,$2 WHERE NOT EXISTS (SELECT 1 FROM admin_users) RETURNING id",
+        [email, verifier],
+      );
+      adminId = saved.rows[0]?.id;
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+  if (!adminId) redirect("/admin/login");
+  const s = await session();
+  s.id = adminId;
+  await s.save();
+  redirect("/admin/dashboard");
 }
 export async function login(f: FormData) {
   if (!(await allowed("login"))) redirect("/admin/login?error=limit");
