@@ -54,6 +54,15 @@ try {
   const p = await browser.newPage({ viewport: { width: 390, height: 844 } });
   p.setDefaultTimeout(10000);
   p.on("pageerror", (e) => console.error(e.message));
+  const checkLayout = async (name) => {
+    for (const width of [390, 1366]) {
+      await p.setViewportSize({width, height: 844});
+      assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + " overflows at width " + width);
+      if (process.env.ELAK_SCREENSHOT_DIR)
+        await p.screenshot({path: process.env.ELAK_SCREENSHOT_DIR + "/" + name + "-" + width + ".png", fullPage: true});
+    }
+    await p.setViewportSize({width: 390, height: 844});
+  };
   const click = (name) => p.getByRole("button", { name, exact: true }).click();
   const fill = (key, val) => p.locator('[name="' + key + '"]').fill(val);
   const visit = (path) => p.goto(origin + path, { waitUntil: "networkidle" });
@@ -81,14 +90,16 @@ try {
   });
   await click("Save product");
   await p.getByText(/Test bag · 2/).waitFor();
-  console.log("PASS staff login, protected dashboard, product creation");
+  await checkLayout("dashboard");
+  console.log("PASS staff login, protected dashboard, product creation and responsive layout");
   await click("Sign out");
   await p.waitForURL(origin + "/");
   await visit("/category?category=Travel");
   const photo = p.getByRole("img", { name: "Test bag" });
   await photo.waitFor();
   assert.equal(await photo.evaluate((i) => i.naturalWidth), 80);
-  console.log("PASS image upload, database storage and public rendering");
+  await checkLayout("storefront");
+  console.log("PASS image upload, database storage, public rendering and responsive layout");
   await p.getByText("Test bag").click();
   await p.waitForURL("**/product?id=*");
   await click("Add to cart");

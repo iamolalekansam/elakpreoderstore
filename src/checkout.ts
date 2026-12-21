@@ -1,0 +1,79 @@
+import type { Pool } from "pg";
+import type { Item } from "./store";
+
+const MAX_INT = 2147483647;
+const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+type CartLine = Pick<Item, "id" | "quantity" | "price">;
+function required(form: FormData, key: string, max: number) {
+  const raw = form.get(key);
+  if (typeof raw !== "string" || !raw.trim() || raw.trim().length > max)
+    throw Error("Invalid order field");
+  return raw.trim();
+}
+function cartLines(value: unknown): CartLine[] {
+  if (!Array.isArray(value) || !value.length || value.length > 50)
+    throw Error("Invalid cart");
+  const lines: CartLine[] = [];
+  for (const line of value) {
+    if (!line || typeof line !== "object") throw Error("Invalid item");
+    const { id, quantity, price } = line;
+    if (
+      !Number.isInteger(id) || id < 1 || id > MAX_INT ||
+      !Number.isInteger(quantity) || quantity < 1 || quantity > 99 ||
+      !Number.isInteger(price) || price < 1 || price > MAX_INT ||
+      lines.some((i) => i.id === id)
+    ) throw Error("Invalid item");
+    lines.push({ id, quantity, price });
+  }
+  return lines.sort((a, b) => a.id - b.id);
+}
+export async function reserveOrder(pool: Pool, form: FormData): Promise<string> {
+  const name = required(form, "name", 100);
+  const phone = required(form, "phone", 20);
+  const address = required(form, "address", 500);
+  const reference = required(form, "reference", 36);
+  if (!/^[\d +()-]{7,20}$/.test(phone) || phone.replace(/\D/g, "").length < 7 ||
+    address.length < 5 || !UUID.test(reference)) throw Error("Invalid order");
+  const cart = cartLines(JSON.parse(required(form, "items", 50000)));
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    // Serialize identical receipt references; the unique index is a second safeguard.
+    await client.query("select pg_advisory_xact_lock(hashtextextended($1,0))", [reference]);
+    const [existing] = (await client.query(
+      "select customer_name,customer_phone,delivery_address,items from orders where reference=$1",
+      [reference],
+    )).rows;
+    if (existing) {
+      const sameOrder = existing.customer_name === name &&
+        existing.customer_phone === phone && existing.delivery_address === address &&
+        JSON.stringify(cartLines(existing.items)) === JSON.stringify(cart);
+      if (!sameOrder) throw Error("Order reference already used");
+      await client.query("COMMIT");
+      return reference;
+    }
+    const items: Item[] = [];
+    let total = 0;
+    for (const { id, quantity, price } of cart) {
+      const [p] = (await client.query(
+        "update products set stock=stock-$1 where id=$2 and stock>=$1 returning name,price",
+        [quantity, id],
+      )).rows;
+      if (!p || price !== p.price) throw Error("Stock or price changed");
+      total += p.price * quantity;
+      if (total > MAX_INT) throw Error("Order total too large");
+      items.push({ id, name: p.name, price: p.price, quantity });
+    }
+    await client.query(
+      "insert into orders(customer_name,customer_phone,delivery_address,items,total,reference) values($1,$2,$3,$4,$5,$6)",
+      [name, phone, address, JSON.stringify(items), total, reference],
+    );
+    await client.query("COMMIT");
+    return reference;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}

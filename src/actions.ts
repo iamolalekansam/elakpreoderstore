@@ -7,6 +7,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { compare } from "bcryptjs";
 import { bank, type Item } from "./store";
+import { reserveOrder } from "./checkout";
 const pool = () => database().$client;
 function field(f: FormData, key: string, max = 100) {
   const v = String(f.get(key) ?? "").trim();
@@ -45,9 +46,9 @@ async function allowed(action: string) {
   const key =
     action +
     ((await headers()).get("x-vercel-forwarded-for")?.split(",")[0] || "local");
-  await pool().query("delete from attempts where expires < now()");
+  await pool().query("delete from attempts where expires < now()-interval '1 day'");
   const result = await pool().query(
-    "insert into attempts values ($1,1,now()+interval '10 minutes') on conflict(bucket) do update set hits=attempts.hits+1 returning hits",
+    "insert into attempts values ($1,1,now()+interval '10 minutes') on conflict(bucket) do update set hits=case when attempts.expires<=now() then 1 else attempts.hits+1 end, expires=case when attempts.expires<=now() then excluded.expires else attempts.expires end returning hits",
     [key],
   );
   return result.rows[0].hits <= 10;
@@ -130,7 +131,7 @@ export async function saveProduct(f: FormData) {
     const [saved] = (
       f.get("id")
         ? await client.query(
-            "update products set name=$1,category=$2,price=$3,stock=$4,description=$5,images=case when $9 and images[1] like '/api/photo?%' then images else $6::text[] end where id=$7 and stock=$8 returning id,images",
+            "update products set name=$1,category=$2,price=$3,stock=$4,description=$5,images=case when $9 and (images[1] like '/api/photo?%' or images[1] like '/products/%') then images else $6::text[] end where id=$7 and stock=$8 returning id,images",
             [
               ...values,
               f.get("id"),
@@ -208,56 +209,12 @@ export async function transition(f: FormData) {
 export async function checkout(f: FormData) {
   if (!bank()) redirect("/checkout?error=bank");
   if (!(await allowed("checkout"))) redirect("/checkout?error=limit");
-  const client = await pool().connect();
-  let ref = "";
+  let ref: string;
   try {
-    const name = field(f, "name"),
-      phone = field(f, "phone", 20),
-      address = field(f, "address", 500);
-    ref = field(f, "reference", 36);
-    if (
-      !/^[\d +()-]{7,20}$/.test(phone) ||
-      phone.replace(/\D/g, "").length < 7 ||
-      address.length < 5 ||
-      !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
-        ref,
-      )
-    )
-      throw Error();
-    const cart = JSON.parse(field(f, "items", 50000));
-    if (!Array.isArray(cart) || !cart.length || cart.length > 50) throw Error();
-    await client.query("BEGIN");
-    const items: Item[] = [];
-    let total = 0;
-    for (const { id, quantity, price } of cart.sort((a, b) => a.id - b.id)) {
-      if (
-        !Number.isInteger(id) ||
-        !Number.isInteger(quantity) ||
-        quantity < 1 ||
-        quantity > 99 ||
-        items.some((i) => i.id === id)
-      )
-        throw Error();
-      const [p] = (
-        await client.query(
-          "update products set stock=stock-$1 where id=$2 and stock>=$1 returning name,price",
-          [quantity, id],
-        )
-      ).rows;
-      if (!p || price !== p.price || price <= 0) throw Error();
-      total += p.price * quantity;
-      items.push({ id, name: p.name, price: p.price, quantity });
-    }
-    await client.query(
-      "insert into orders(customer_name,customer_phone,delivery_address,items,total,reference) values($1,$2,$3,$4,$5,$6)",
-      [name, phone, address, JSON.stringify(items), total, ref],
-    );
-    await client.query("COMMIT");
+    ref = await reserveOrder(pool(), f);
   } catch {
-    await client.query("ROLLBACK");
     redirect("/checkout?error=order");
-  } finally {
-    client.release();
   }
+  revalidatePath("/", "layout");
   redirect("/order-confirmation?ref=" + ref);
 }

@@ -3,12 +3,16 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "node preview.mjs && next build --webpack",
+    "build": "node preview.mjs && node production.mjs && next build --webpack",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "setup": "node setup.mjs",
-    "test": "node test.mjs"
+    "test": "node test.mjs",
+    "test:checkout": "node test-checkout.mjs",
+    "test:catalogue": "node test-catalogue.mjs",
+    "test:production": "node test-production.mjs",
+    "test:catalogue-preview": "node test-catalogue-preview.mjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
@@ -38,4 +42,3 @@
     "typescript": "5.9.3"
   }
 }
-

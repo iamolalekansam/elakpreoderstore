@@ -4,6 +4,8 @@ CREATE TABLE IF NOT EXISTS products (
  description text, category varchar(50) NOT NULL, variants jsonb DEFAULT '[]',
  images text[], stock integer NOT NULL DEFAULT 0 CHECK(stock>=0), created_at timestamp DEFAULT now()
 );
+ALTER TABLE products ADD COLUMN IF NOT EXISTS catalog_key text;
+CREATE UNIQUE INDEX IF NOT EXISTS products_catalog_key ON products(catalog_key);
 CREATE TABLE IF NOT EXISTS orders (
  id serial PRIMARY KEY, customer_name text NOT NULL, customer_phone text NOT NULL,
  delivery_address text NOT NULL, items jsonb NOT NULL, total integer NOT NULL CHECK(total>0),

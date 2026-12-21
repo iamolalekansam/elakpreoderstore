@@ -2,7 +2,7 @@
 import { useState } from "react";
 export default function Photo({ current }: { current?: string }) {
   const [error, setError] = useState("");
-  const stored = current?.startsWith("/api/photo?");
+  const stored = current?.startsWith("/api/photo?") || current?.startsWith("/products/");
   return (
     <>
       <label>
@@ -37,7 +37,7 @@ export default function Photo({ current }: { current?: string }) {
               type="checkbox"
               name="remove"
             />{" "}
-            Remove saved photo
+            Remove current photo
           </label>
         </>
       )}
