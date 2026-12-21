@@ -1,5 +1,7 @@
-import { bank, money } from "@/store";
+import { bank, money, shippingNotice, type Item } from "@/store";
 import { database } from "@/db";
+import { currentCustomer } from "@/customer-session";
+import Link from "next/link";
 import { Clear } from "../basket";
 import { notFound } from "next/navigation";
 import ReceiptForm from "./receipt-form";
@@ -21,10 +23,16 @@ export default async function Confirmation({
     notFound();
   }
 
+  const customer = await currentCustomer();
   const [o] = (
     await database().$client.query(
       `SELECT
+        o.id,
+        o.customer_id,
         o.status,
+        o.items,
+        o.shipping_fee,
+        o.shipping_fee_updated_at,
         o.total,
         o.payment_status,
         (
@@ -36,14 +44,17 @@ export default async function Confirmation({
           LIMIT 1
         ) AS rejection_reason
       FROM orders o
-      WHERE o.reference::text = $1`,
-      [ref],
+      WHERE o.reference::text = $1 AND (o.customer_id IS NULL OR o.customer_id = $2::uuid)`,
+      [ref, customer?.id ?? null],
     )
   ).rows;
 
   if (!o) notFound();
 
   const b = bank();
+  const {rows: trackingEvents} = await database().$client.query<{id: string; status: string; created_at: Date}>(
+    "select id,status,created_at from order_tracking_events where order_id=$1 order by created_at,id", [o.id]
+  );
 
   const errors: Record<string, string> = {
     receipt: "Invalid receipt. Please upload a supported file below 3 MB.",
@@ -61,6 +72,17 @@ export default async function Confirmation({
         <h2>{money(o.total)} · {o.status}</h2>
 
         <p>Reference · {ref}</p>
+        <p>Order fulfilment: <strong>{o.status}</strong></p>
+        {o.customer_id && <>
+          <h3>Items ordered</h3>
+          {(o.items as Item[]).map(i => <p key={i.id}>{i.quantity} × {i.name} · {money(i.price)}</p>)}
+        </>}
+        <section className="tracking-summary">
+          <h3>Order tracking</h3>
+          {trackingEvents.length > 0 ? <ol>{trackingEvents.map(e => <li key={e.id}><strong>{e.status}</strong> · {e.created_at.toLocaleString("en-NG", {timeZone:"Africa/Lagos"})}</li>)}</ol> : <p>Current status: {o.status}</p>}
+          {o.status !== "Cancelled" && <p role="status">{o.shipping_fee === null ? shippingNotice : "Shipping fee: " + money(o.shipping_fee) + ". Contact the store to arrange shipping."}</p>}
+        </section>
+        {customer && <p><Link className="text-link" href="/account">Back to my orders and notifications</Link></p>}
 
         {success === "receipt" &&
           o.payment_status === "Awaiting Approval" && (

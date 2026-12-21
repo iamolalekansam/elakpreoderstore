@@ -7,8 +7,9 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { compare, hash } from "bcryptjs";
 import { setupConfig, verifySetupToken } from "./admin-setup";
-import { bank, type Item } from "./store";
+import { bank, nextOrderStatuses, canSetShippingFee, type Item } from "./store";
 import { reserveOrder } from "./checkout";
+import { currentCustomer } from "./customer-session";
 const pool = () => database().$client;
 function field(f: FormData, key: string, max = 100) {
   const v = String(f.get(key) ?? "").trim();
@@ -185,6 +186,7 @@ export async function saveProduct(f: FormData) {
             values,
           )
     ).rows;
+    if (saved) await client.query("insert into product_categories(name) values($1) on conflict do nothing", [values[1]]);
     if (!saved) stale = true;
     else if (data)
       await client.query(
@@ -207,7 +209,7 @@ export async function saveProduct(f: FormData) {
   redirect("/admin/dashboard");
 }
 export async function transition(f: FormData) {
-  await requireAdmin();
+  const adminId = await requireAdmin();
   const id = Number(field(f, "id")),
     status = field(f, "status");
   const client = await pool().connect();
@@ -218,18 +220,7 @@ export async function transition(f: FormData) {
     ).rows;
     if (
       order &&
-      (order.status === "Pending Payment"
-        ? (order.payment_status === "Awaiting Approval"
-            ? []
-            : ["Cancelled"])
-        : order.status === "Paid" &&
-            order.payment_status === "Approved"
-          ? ["Dispatched"]
-          : order.status === "Dispatched" &&
-              order.payment_status === "Approved"
-            ? ["Delivered"]
-            : []
-      ).includes(status)
+      nextOrderStatuses(order.status, order.payment_status).includes(status)
     ) {
       if (status === "Cancelled")
         for (const i of order.items as Item[])
@@ -241,6 +232,7 @@ export async function transition(f: FormData) {
         status,
         id,
       ]);
+      await client.query("insert into order_tracking_events(order_id,status,staff_id) values($1,$2,$3)", [id,status,adminId]);
     }
     await client.query("COMMIT");
   } catch (e) {
@@ -256,7 +248,8 @@ export async function checkout(f: FormData) {
   if (!(await allowed("checkout"))) redirect("/checkout?error=limit");
   let ref: string;
   try {
-    ref = await reserveOrder(pool(), f);
+    const customer = await currentCustomer();
+    ref = await reserveOrder(pool(), f, customer?.id ?? null);
   } catch {
     redirect("/checkout?error=order");
   }
@@ -272,6 +265,7 @@ export async function submitPaymentReceipt(f: FormData) {
   }
 
   const destination = "/order-confirmation?ref=" + ref;
+  const customer = await currentCustomer();
 
   if (!(await allowed("receipt-upload"))) {
     redirect(destination + "&error=limit");
@@ -301,8 +295,8 @@ export async function submitPaymentReceipt(f: FormData) {
 
     const [order] = (
       await client.query(
-        "SELECT id, status, payment_status FROM orders WHERE reference=$1 FOR UPDATE",
-        [ref]
+        "SELECT id, status, payment_status FROM orders WHERE reference=$1 AND (customer_id IS NULL OR customer_id=$2::uuid) FOR UPDATE",
+        [ref, customer?.id ?? null]
       )
     ).rows;
 
@@ -486,4 +480,49 @@ export async function reviewPaymentReceipt(f: FormData) {
   revalidatePath("/order-confirmation");
 
   redirect(destination + "?success=payment-reviewed");
+}
+
+export async function archiveProduct(f: FormData) {
+  await requireAdmin();
+  const id = Number(field(f, "id"));
+  const operation = field(f, "operation");
+  if (!Number.isInteger(id) || id < 1 || id > 2147483647 || !["archive","restore"].includes(operation))
+    redirect("/admin/dashboard?error=input");
+  await pool().query(
+    "update products set archived_at=case when $2::text='archive' then coalesce(archived_at,now()) else null end where id=$1",
+    [id,operation]
+  );
+  revalidatePath("/", "layout");
+  redirect("/admin/dashboard#inventory");
+}
+
+export async function createProductCategory(f: FormData) {
+  await requireAdmin();
+  const name = field(f, "categoryName", 50);
+  await pool().query("insert into product_categories(name) values($1) on conflict do nothing", [name]);
+  revalidatePath("/admin/dashboard");
+  redirect("/admin/dashboard#inventory");
+}
+
+export async function setShippingFee(f: FormData) {
+  await requireAdmin();
+  const id = Number(field(f, "id"));
+  const raw = String(f.get("fee") ?? "").trim();
+  const fee = Number(raw);
+  if (!Number.isInteger(id) || id < 1 || id > 2147483647 || !/^\d+$/.test(raw) || !Number.isInteger(fee) || fee < 0 || fee > 2147483647)
+    redirect("/admin/dashboard?error=input");
+  const client = await pool().connect();
+  try {
+    await client.query("BEGIN");
+    const {rows} = await client.query("select status,payment_status from orders where id=$1 for update",[id]);
+    if (rows[0] && canSetShippingFee(rows[0].status, rows[0].payment_status)) {
+      await client.query("update orders set shipping_fee=$1, shipping_fee_updated_at=now() where id=$2 and shipping_fee is distinct from $1",[fee,id]);
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally { client.release(); }
+  revalidatePath("/", "layout");
+  redirect("/admin/dashboard");
 }

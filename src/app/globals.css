@@ -154,3 +154,16 @@ article, details { background:white; border:1px solid var(--line); border-radius
 .auth-error { width:100%; color:#8f2d21; background:#fff3f0; border:1px solid #efd2cc; border-radius:9px; padding:11px 13px; margin:0; font-size:14px; }
 .auth-footer { font-size:14px; text-align:center; margin:20px 0 0; }
 .auth-footer a { color:var(--forest); text-decoration:underline; }
+
+.account-main { max-width: 820px; }
+.account-main .text-link, .text-link { color: var(--forest); text-decoration: underline; }
+.account-main section { margin-top: 32px; }
+.customer-notice { border-left: 4px solid var(--green); }
+.tracking-summary { background: #f2f5ef; padding: 16px; border-radius: 10px; margin: 16px 0; }
+.tracking-summary ol { padding-left: 22px; list-style: decimal; }
+.tracking-summary li { margin: 8px 0; }
+.delivery-note { display: block; margin-bottom: 12px; }
+@media(max-width: 600px) {
+  .header-inner nav { gap: 10px; justify-content: flex-end; }
+  .header-inner nav a { font-size: 12px; }
+}

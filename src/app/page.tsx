@@ -1,7 +1,7 @@
 import Image from "next/image";
 import { database } from "@/db";
 import { products } from "@/db/schema";
-import { money } from "@/store";
+import { money, shippingNotice } from "@/store";
 import Link from "next/link";
 import { Add } from "./basket";
 import openingCatalogue from "../../catalogue.json";
@@ -25,7 +25,7 @@ export default async function Shop({
   const list = readOnlyPreview ? openingCatalogue.map((p, index) => ({
     id: -(index + 1), name: p.name, price: p.price, category: p.category,
     description: p.description, images: [p.image], stock: 0,
-  })) : dbList;
+  })) : dbList?.filter(p => !p.archivedAt);
   const shown = list?.filter(
     (p) =>
       (!id || String(p.id) === id) &&
@@ -46,7 +46,7 @@ export default async function Shop({
           <section className="catalogue-intro">
             <div>
               <h1>{category || "Shop the collection"}</h1>
-              <p>Delivery included. <Link href="/contact">Confirm delivery timeline</Link>.</p>
+              <p>{shippingNotice}</p>
             </div>
             <form className="search-form" action="/category">
               {category && <input type="hidden" name="category" value={category} />}
@@ -86,7 +86,7 @@ export default async function Shop({
                 <div className="product-meta"><small>{p.category}</small><span className={"stock " + (!p.stock ? "sold" : "")}>{p.stock ? p.stock + " available" : "Preorders closed"}</span></div>
                 <Link href={"/product?id=" + p.id}><h2>{p.name}</h2></Link>
                 <p className="product-price">{money(p.price)}</p>
-                <small className="delivery-note">Delivery included</small>
+                <small className="delivery-note">Shipping fee notified after arrival</small>
                 {id && <p><Link href="/contact">Contact us to confirm delivery timeline</Link>.</p>}
                 {id && p.description && <p className="description">{p.description}</p>}
                 <div className="product-action"><Add product={{ id: p.id, name: p.name, price: p.price, quantity: 1 }} stock={p.stock} /></div>

@@ -18,6 +18,7 @@ export const products = pgTable("products", {
   variants: jsonb("variants").default("[]"),
   images: text("images").array(),
   stock: integer("stock").notNull().default(0),
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
