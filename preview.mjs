@@ -3,7 +3,7 @@ import pg from "pg";
 import { seedCatalogue } from "./seed-catalogue.mjs";
 if (
   process.env.VERCEL_ENV === "preview" &&
-  process.env.VERCEL_GIT_COMMIT_REF === "development" &&
+  ["development", "codex/storefront-dashboard-redesign"].includes(process.env.VERCEL_GIT_COMMIT_REF) &&
   process.env.DATABASE_URL
 ) {
   await import("./setup.mjs");
