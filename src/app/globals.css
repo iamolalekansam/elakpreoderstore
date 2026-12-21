@@ -127,3 +127,20 @@ article, details { background:white; border:1px solid var(--line); border-radius
 .product-card .product-info { display:flex; flex-direction:column; }
 .product-card .product-action { margin-top:auto; }
 .hero-content p a { text-decoration:underline; }
+
+/* Product-first catalogue: show real inventory without a full-height marketing hero. */
+.catalogue-intro { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:22px 26px; background:#e9eee5; border-radius:14px; }
+.catalogue-intro h1 { font-family:Georgia,"Times New Roman",serif; font-weight:500; font-size:clamp(32px,4vw,48px); margin:0; color:#15382b; }
+.catalogue-intro p { margin:6px 0 0; font-size:14px; color:#466057; }
+.catalogue-intro p a { text-decoration:underline; }
+.catalogue-intro .search-form { width:min(100%,420px); }
+.catalogue-controls { display:flex; justify-content:flex-end; margin:14px 0 0; font-size:13px; color:var(--muted); }
+.catalogue-controls + .category-tabs { margin-top:4px; margin-bottom:14px; }
+#products { scroll-margin-top:12px; }
+@media(max-width:700px) {
+ .catalogue-intro { display:block; padding:17px; }
+ .catalogue-intro .search-form { margin-top:13px; }
+ .catalogue-intro h1 { font-size:34px; }
+ .catalogue-controls { margin-top:8px; }
+ .catalogue-notice { margin-bottom:12px; padding:9px 12px; }
+}

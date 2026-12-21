@@ -5,7 +5,7 @@ import { money } from "@/store";
 import Link from "next/link";
 import { Add } from "./basket";
 import openingCatalogue from "../../catalogue.json";
-import { ArrowLeft, ArrowRight, PackageOpen, Search, ShoppingBag, Wallet, Truck } from "lucide-react";
+import { ArrowLeft, ArrowRight, PackageOpen, Search } from "lucide-react";
 export const dynamic = "force-dynamic";
 export default async function Shop({
   searchParams,
@@ -43,28 +43,20 @@ export default async function Shop({
     <main className="shop-main">
       {id ? <Link className="back-link" href="/category"><ArrowLeft size={17} /> Back to catalogue</Link> : (
         <>
-          <section className="shop-hero">
-            <div className="hero-content">
-              <p className="eyebrow">ELAK STORE</p>
-              <h1>Find something<br />{" "}worth waiting for<span>.</span></h1>
-              <p>Discover our collection. Delivery is included in every listed price. <Link href="/contact">Contact us to confirm delivery timeline.</Link></p>
-              <form className="search-form" action="/category">
-                {category && <input type="hidden" name="category" value={category} />}
-                <Search size={20} aria-hidden="true" />
-                <input aria-label="Search products" name="q" placeholder="Search the collection" defaultValue={q} />
-                <button>Search</button>
-              </form>
+          <section className="catalogue-intro">
+            <div>
+              <h1>{category || "Shop the collection"}</h1>
+              <p>Delivery included. <Link href="/contact">Confirm delivery timeline</Link>.</p>
             </div>
-            <div className="hero-guide">
-              <h2>How to order</h2>
-              <div><ShoppingBag size={24} /><span><strong>Choose your items</strong><small>Add available products to your cart.</small></span></div>
-              <div><Wallet size={24} /><span><strong>Reserve & transfer</strong><small>Get your order reference and bank details.</small></span></div>
-              <div><Truck size={24} /><span><strong>Track your order</strong><small>Staff confirm payment and update your status.</small></span></div>
-            </div>
+            <form className="search-form" action="/category">
+              {category && <input type="hidden" name="category" value={category} />}
+              <Search size={20} aria-hidden="true" />
+              <input aria-label="Search products" name="q" placeholder="Search products" defaultValue={q} />
+              <button>Search</button>
+            </form>
           </section>
-          <div className="catalogue-heading">
-            <h2>{category || "Shop the collection"}</h2>
-            {list && <p>{shown?.length ?? 0} {(shown?.length ?? 0) === 1 ? "product" : "products"}</p>}
+          <div className="catalogue-controls">
+            {list && <span>{shown?.length ?? 0} {(shown?.length ?? 0) === 1 ? "product" : "products"}</span>}
           </div>
           <nav className="category-tabs" aria-label="Product categories">
             <Link aria-current={!category ? "page" : undefined} href={categoryURL()}>All products</Link>
@@ -84,7 +76,7 @@ export default async function Shop({
           {list.length > 0 && <Link className="button" href="/category">Browse all <ArrowRight size={16} /></Link>}
         </div>
       ) : (
-        <div className={id ? "detail" : "product-grid"}>
+        <div id={id ? undefined : "products"} className={id ? "detail" : "product-grid"}>
           {shown.map((p) => (
             <article className={id ? "product-detail" : "product-card"} key={p.id}>
               <Link className="photo" href={"/product?id=" + p.id} aria-label={"View " + p.name}>

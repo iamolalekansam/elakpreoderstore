@@ -17,6 +17,10 @@ try {
   const page=await browser.newPage({viewport:{width:390,height:844}});
   await page.goto(origin, {waitUntil:"networkidle"});
   assert.equal(await page.getByRole("button",{name:"Preorders closed",exact:true}).count(),4);
+  const firstCardTop = await page.locator(".product-card").first().evaluate(el=>el.getBoundingClientRect().top);
+  assert.ok(firstCardTop < 600, "Catalogue must begin within the initial mobile viewport");
+  await page.goto(origin+"/category", {waitUntil:"networkidle"});
+  assert.equal(await page.getByRole("button",{name:"Preorders closed",exact:true}).count(),4);
   for(const item of catalogue){
     const card=page.locator("article").filter({has:page.getByRole("heading",{name:item.name,exact:true})});
     assert.equal(await card.count(),1);
