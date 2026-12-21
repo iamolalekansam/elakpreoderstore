@@ -1,5 +1,5 @@
 import Photo from "./photo";
-import { logout, requireAdmin, saveProduct, transition } from "@/actions";
+import { logout, requireAdmin, saveProduct, transition, reviewPaymentReceipt } from "@/actions";
 import { database } from "@/db";
 import { orders, products } from "@/db/schema";
 import { desc, sql } from "drizzle-orm";
@@ -7,10 +7,10 @@ import { money, type Item } from "@/store";
 export default async function Dashboard({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; page?: string }>;
+  searchParams: Promise<{ error?: string; page?: string; success?: string }>;
 }) {
   await requireAdmin();
-  const { error, page } = await searchParams;
+  const { error, page, success } = await searchParams;
   const n = Math.min(100000, Math.max(1, parseInt(page || "1", 10) || 1));
   const db = database();
   const list = await db.select().from(products).orderBy(products.name);
@@ -21,6 +21,44 @@ export default async function Dashboard({
     .orderBy(desc(orders.id))
     .limit(25)
     .offset((n - 1) * 25);
+
+  const orderIds = sales.map(o => o.id);
+
+  const paymentRows = (
+    await db.$client.query(
+      `SELECT id, payment_status
+       FROM orders
+       WHERE id = ANY($1::int[])`,
+      [orderIds]
+    )
+  ).rows;
+
+  const paymentStatuses = new Map<number, string>(
+    paymentRows.map(r => [r.id, r.payment_status])
+  );
+
+  const receipts = (
+    await db.$client.query(
+      `SELECT id, order_id, status, rejection_reason,
+              uploaded_at, reviewed_at, reviewed_by
+       FROM payment_receipts
+       WHERE order_id = ANY($1::int[])
+       ORDER BY uploaded_at DESC`,
+      [orderIds]
+    )
+  ).rows;
+
+  const audit = (
+    await db.$client.query(
+      `SELECT id, order_id, action, previous_status,
+              new_status, admin_id, reason, created_at
+       FROM payment_audit
+       WHERE order_id = ANY($1::int[])
+       ORDER BY created_at DESC`,
+      [orderIds]
+    )
+  ).rows;
+
   return (
     <main className="admin-main">
       <div className="admin-heading">
@@ -37,10 +75,31 @@ export default async function Dashboard({
       <section className="admin-panel" id="orders">
       <div className="panel-title"><h2>Orders</h2></div>
       <p>
-        Mark paid only after matching the reference and amount in your bank
+        Approve receipts only after matching the reference and amount in your bank
         statement. Cancelling releases stock.
       </p>
       {sales.length === 0 && <div className="admin-empty">No orders on this page.</div>}
+      {success === "payment-reviewed" && (
+        <p role="status" style={{ color: "#166534" }}>
+          Payment review saved successfully.
+        </p>
+      )}
+
+      {error && [
+        "invalid-review",
+        "reason-required",
+        "bank-verification",
+        "already-reviewed"
+      ].includes(error) && (
+        <p role="alert" style={{ color: "#b91c1c" }}>
+          {error === "reason-required"
+            ? "Enter a rejection reason."
+            : error === "bank-verification"
+              ? "Confirm the actual bank transfer before approving."
+              : "This receipt cannot be reviewed. Refresh and try again."}
+        </p>
+      )}
+
       {sales.map((o) => (
         <article className="order-card" key={o.id}>
           <div className="order-top"><b className={"status-pill " + (o.status === "Pending Payment" ? "pending" : o.status === "Cancelled" ? "cancelled" : "")}>{o.status} · {money(o.total)}</b></div>
@@ -55,10 +114,115 @@ export default async function Dashboard({
               {i.quantity} × {i.name} · {money(i.price)}
             </p>
           ))}
+          <section style={{
+            padding: 12,
+            margin: "12px 0",
+            border: "1px solid #d1d5db",
+            borderRadius: 8
+          }}>
+            <h3>Payment verification</h3>
+
+            <p>
+              Payment status: <strong>
+                {paymentStatuses.get(o.id)}
+              </strong>
+            </p>
+
+            {receipts.filter(r => r.order_id === o.id).map(r => (
+              <div key={r.id} style={{
+                padding: 10,
+                marginBottom: 10,
+                borderBottom: "1px solid #ddd"
+              }}>
+                <p>Receipt status: <strong>{r.status}</strong></p>
+                <p>
+                  Uploaded: {new Date(r.uploaded_at).toLocaleString()}
+                </p>
+
+                <a href={"/api/admin/receipts/" + r.id}>
+                  Download payment receipt
+                </a>
+
+                {r.rejection_reason && (
+                  <p>Rejection reason: {r.rejection_reason}</p>
+                )}
+
+                {r.reviewed_at && (
+                  <p>
+                    Reviewed by admin #{r.reviewed_by} ·{" "}
+                    {new Date(r.reviewed_at).toLocaleString()}
+                  </p>
+                )}
+
+                {r.status === "Awaiting Approval" &&
+                 o.status === "Pending Payment" && (
+                  <>
+                    <form action={reviewPaymentReceipt}>
+                      <input type="hidden" name="receiptId" value={r.id} />
+                      <input type="hidden" name="decision" value="Approved" />
+
+                      <label>
+                        <input
+                          type="checkbox"
+                          name="bankVerified"
+                          value="yes"
+                          required
+                        />
+                        I have confirmed the payment in our bank account.
+                      </label>
+
+                      <button type="submit">
+                        Approve payment
+                      </button>
+                    </form>
+
+                    <form action={reviewPaymentReceipt}>
+                      <input type="hidden" name="receiptId" value={r.id} />
+                      <input type="hidden" name="decision" value="Rejected" />
+
+                      <label>
+                        Rejection reason
+                        <textarea
+                          name="reason"
+                          required
+                          maxLength={500}
+                          placeholder="Explain why the receipt was rejected"
+                        />
+                      </label>
+
+                      <button type="submit">
+                        Reject payment
+                      </button>
+                    </form>
+                  </>
+                )}
+              </div>
+            ))}
+
+            <details>
+              <summary>Payment audit history</summary>
+
+              {audit.filter(a => a.order_id === o.id).map(a => (
+                <div key={a.id}>
+                  <p>
+                    {a.action} · {a.previous_status} → {a.new_status}
+                  </p>
+                  <p>
+                    {new Date(a.created_at).toLocaleString()}
+                    {a.admin_id ? " · Admin #" + a.admin_id : " · Customer"}
+                  </p>
+                  {a.reason && <p>Reason: {a.reason}</p>}
+                </div>
+              ))}
+            </details>
+          </section>
+
           <form action={transition}>
             <input type="hidden" name="id" value={o.id} />
             {(o.status === "Pending Payment"
-              ? ["Paid", "Cancelled"]
+              ? (paymentStatuses.get(o.id) === "Awaiting Approval"
+                ? []
+                : ["Cancelled"])
               : o.status === "Paid"
                 ? ["Dispatched"]
                 : o.status === "Dispatched"

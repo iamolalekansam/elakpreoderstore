@@ -42,6 +42,7 @@ export async function requireAdmin() {
       .rowCount
   )
     redirect("/admin/login");
+  return id;
 }
 async function allowed(action: string) {
   const key =
@@ -218,10 +219,14 @@ export async function transition(f: FormData) {
     if (
       order &&
       (order.status === "Pending Payment"
-        ? ["Paid", "Cancelled"]
-        : order.status === "Paid"
+        ? (order.payment_status === "Awaiting Approval"
+            ? []
+            : ["Cancelled"])
+        : order.status === "Paid" &&
+            order.payment_status === "Approved"
           ? ["Dispatched"]
-          : order.status === "Dispatched"
+          : order.status === "Dispatched" &&
+              order.payment_status === "Approved"
             ? ["Delivered"]
             : []
       ).includes(status)
@@ -257,4 +262,228 @@ export async function checkout(f: FormData) {
   }
   revalidatePath("/", "layout");
   redirect("/order-confirmation?ref=" + ref);
+}
+
+export async function submitPaymentReceipt(f: FormData) {
+  const ref = field(f, "reference", 36);
+
+  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(ref)) {
+    redirect("/");
+  }
+
+  const destination = "/order-confirmation?ref=" + ref;
+
+  if (!(await allowed("receipt-upload"))) {
+    redirect(destination + "&error=limit");
+  }
+
+  const file = f.get("receipt");
+
+  if (!(file instanceof File)) {
+    redirect(destination + "&error=receipt");
+  }
+
+  const { validateReceipt } = await import("./payment-validation");
+
+  let receipt;
+
+  try {
+    receipt = await validateReceipt(file);
+  } catch {
+    redirect(destination + "&error=receipt");
+  }
+
+  const client = await pool().connect();
+  let accepted = false;
+
+  try {
+    await client.query("BEGIN");
+
+    const [order] = (
+      await client.query(
+        "SELECT id, status, payment_status FROM orders WHERE reference=$1 FOR UPDATE",
+        [ref]
+      )
+    ).rows;
+
+    if (
+      order &&
+      order.status === "Pending Payment" &&
+      ["Unpaid", "Rejected"].includes(order.payment_status)
+    ) {
+      const [saved] = (
+        await client.query(
+          `INSERT INTO payment_receipts
+           (order_id, file_name, mime_type, file_data, file_size)
+           VALUES ($1,$2,$3,$4,$5)
+           RETURNING id`,
+          [
+            order.id,
+            receipt.fileName,
+            receipt.mimeType,
+            receipt.data,
+            receipt.fileSize
+          ]
+        )
+      ).rows;
+
+      await client.query(
+        "UPDATE orders SET payment_status='Awaiting Approval' WHERE id=$1",
+        [order.id]
+      );
+
+      await client.query(
+        `INSERT INTO payment_audit
+         (order_id, receipt_id, action, previous_status, new_status)
+         VALUES ($1,$2,$3,$4,$5)`,
+        [
+          order.id,
+          saved.id,
+          "Receipt Submitted",
+          order.payment_status,
+          "Awaiting Approval"
+        ]
+      );
+
+      accepted = true;
+    }
+
+    await client.query("COMMIT");
+
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  if (!accepted) {
+    redirect(destination + "&error=status");
+  }
+
+  revalidatePath("/order-confirmation");
+  revalidatePath("/admin/dashboard");
+
+  redirect(destination + "&success=receipt");
+}
+
+export async function reviewPaymentReceipt(f: FormData) {
+  const adminId = await requireAdmin();
+
+  const receiptId = field(f, "receiptId", 36);
+  const decision = field(f, "decision", 20);
+  const rawReason = f.get("reason");
+  const reason = typeof rawReason === "string"
+    ? rawReason.trim()
+    : "";
+
+  const destination = "/admin/dashboard";
+
+  if (
+    !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(receiptId) ||
+    !["Approved", "Rejected"].includes(decision)
+  ) {
+    redirect(destination + "?error=invalid-review");
+  }
+
+  if (decision === "Rejected" && (!reason || reason.length > 500)) {
+    redirect(destination + "?error=reason-required");
+  }
+
+  if (
+    decision === "Approved" &&
+    f.get("bankVerified") !== "yes"
+  ) {
+    redirect(destination + "?error=bank-verification");
+  }
+
+  const client = await pool().connect();
+  let reviewed = false;
+
+  try {
+    await client.query("BEGIN");
+
+    const [order] = (
+      await client.query(
+        `SELECT o.id, o.status, o.payment_status
+         FROM orders o
+         JOIN payment_receipts r ON r.order_id = o.id
+         WHERE r.id = $1
+         FOR UPDATE OF o`,
+        [receiptId]
+      )
+    ).rows;
+
+    if (
+      order &&
+      order.status === "Pending Payment" &&
+      order.payment_status === "Awaiting Approval"
+    ) {
+      const result = await client.query(
+        `UPDATE payment_receipts
+         SET status = $1,
+             rejection_reason = $2,
+             reviewed_at = now(),
+             reviewed_by = $3
+         WHERE id = $4
+           AND status = 'Awaiting Approval'
+         RETURNING id`,
+        [
+          decision,
+          decision === "Rejected" ? reason : null,
+          adminId,
+          receiptId
+        ]
+      );
+
+      if (result.rowCount === 1) {
+        await client.query(
+          `UPDATE orders
+           SET payment_status = $1::varchar,
+               status = CASE
+                 WHEN $1::varchar = 'Approved' THEN 'Paid'
+                 ELSE status
+               END
+           WHERE id = $2`,
+          [decision, order.id]
+        );
+
+        await client.query(
+          `INSERT INTO payment_audit
+           (order_id, receipt_id, action,
+            previous_status, new_status,
+            admin_id, reason)
+           VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+          [
+            order.id,
+            receiptId,
+            "Receipt " + decision,
+            "Awaiting Approval",
+            decision,
+            adminId,
+            decision === "Rejected" ? reason : null
+          ]
+        );
+
+        reviewed = true;
+      }
+    }
+
+    await client.query("COMMIT");
+
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  if (!reviewed) {
+    redirect(destination + "?error=already-reviewed");
+  }
+
+  revalidatePath("/admin/dashboard");
+  revalidatePath("/order-confirmation");
+
+  redirect(destination + "?success=payment-reviewed");
 }
