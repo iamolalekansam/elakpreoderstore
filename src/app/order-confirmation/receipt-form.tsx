@@ -95,7 +95,7 @@ export default function ReceiptForm({
             id="payment-receipt"
             name="receipt"
             type="file"
-            accept="image/jpeg,image/png,image/webp,application/pdf"
+            accept="image/jpeg,image/png,image/webp"
             required
             style={{
               display: "block",
@@ -105,7 +105,7 @@ export default function ReceiptForm({
           />
 
           <p>
-            Accepted formats: JPG, PNG, WebP and PDF.
+            Accepted formats: JPG, PNG and WebP.
             Maximum file size: 3 MB.
           </p>
 

@@ -17,28 +17,10 @@ export async function validateReceipt(file: File) {
     "image/jpeg",
     "image/png",
     "image/webp",
-    "application/pdf",
   ];
 
   if (!allowedTypes.includes(file.type)) {
     throw new Error("Unsupported receipt format");
-  }
-
-  if (file.type === "application/pdf") {
-    const header = data.subarray(0, 8).toString("ascii");
-    const ending = data.subarray(-1024).toString("ascii");
-
-    if (!/^%PDF-\d\.\d/.test(header) ||
-        !/%%EOF\s*$/.test(ending)) {
-      throw new Error("Invalid PDF receipt");
-    }
-
-    return {
-      data,
-      mimeType: "application/pdf",
-      fileName: "payment-receipt.pdf",
-      fileSize: data.length,
-    };
   }
 
   const image = sharp(data, {
