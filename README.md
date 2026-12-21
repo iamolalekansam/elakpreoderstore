@@ -1,0 +1,33 @@
+# Elak Store
+
+Next.js App Router storefront for Elak Multipurpose Ventures Ltd. Prices are whole Nigerian naira. Checkout creates an unpaid reservation and displays the store’s bank transfer instructions. Staff must independently check settlement before marking an order paid. There is no payment gateway or automatic bank verification.
+
+## Local setup
+
+1. Use Node 24 and npm. Run `npm ci`. Copy .env.example to .env.local. Use an empty PostgreSQL database and a dedicated test bank configuration.
+2. Set DATABASE_URL to the provider's PostgreSQL connection string. Use TLS for remote connections and a pooled URL for the deployed app. Set SESSION_SECRET to an independently generated random secret of at least 32 characters. Generate it with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`.
+3. Set BANK_NAME, BANK_ACCOUNT_NAME, BANK_ACCOUNT_NUMBER (10 digits) and STORE_EMAIL. Only use public receiving details intended for customers. Never enter a PIN, card details or banking credentials.
+4. Run `npm run setup` against an empty database. The SQL is repeatable for this schema. For an existing database first back up and review column types and order item format. Use a direct database URL for schema changes if required. Temporarily set ADMIN_EMAIL and ADMIN_PASSWORD (14 characters minimum, 72 bytes maximum) locally, run `npm run setup -- --admin` once and remove both variables. Never commit .env.local.
+5. Run `npm run dev` and open http://localhost:3000/admin/login. Create products with public HTTPS image URLs. Use zero stock to suspend ordering. The checkout total is the sum of product prices. Include delivery in pricing if applicable.
+6. Customers can bookmark their receipt URL. Treat it as a private link. Staff should match transfer narration and amount in the bank statement, then mark Paid, Dispatched and Delivered. Cancel unpaid orders to release stock. Confirm no funds arrived before cancellation. Reservations have no automatic expiry.
+
+## Validation
+
+Run `npm run lint`, `npm run typecheck`, `npm audit` and `npm run build`. For the integration suite run `npx playwright install chromium` or set CHROME_PATH to a local Chrome executable. Run `node test.mjs` with ports 3329 and 55438 free. The suite uses isolated in-memory PostgreSQL and fictional payment details.
+
+## Vercel preview and release
+
+Use the repository root, Next.js preset, Node 24, npm ci and npm run build. The backend runs as Next.js server actions and route handlers on Node. No separate API server is required. Use a separate managed PostgreSQL database for Preview. Run setup from a trusted workstation against that database before previewing. Set the six .env.example variables in Vercel Preview settings. Keep admin bootstrap credentials local. Do not expose secrets via NEXT_PUBLIC_ variables.
+
+For an existing linked Vercel project, run `npx vercel link` then `npx vercel` from the development checkout for a preview. Avoid automatic production deployment on initial Git import. Verify /api/health returns HTTP 200 and repeat the complete checkout and staff workflow using test data. Verify separate clients are rate limited independently. Test concurrent reservations for the final unit on managed PostgreSQL. Check mobile layout, support email, bank details, prices and delivery terms.
+
+After owner approval only, provision isolated production settings and backups, apply reviewed SQL, provision staff, load inventory, then promote the reviewed release. Roll back application code to the prior verified deployment if checks fail. Keep database backups and reconcile reservations before reversing any database changes.
+
+## Structure
+
+- src/app holds storefront, staff pages and readiness endpoint.
+- src/actions.ts validates requests and executes parameterized transactional writes.
+- src/db holds the lazy connection pool and Drizzle read models. schema.sql is the migration source of truth, including throttling data.
+- setup.mjs applies SQL and optionally provisions an administrator. Do not run bootstrap at build time.
+
+

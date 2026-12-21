@@ -1,0 +1,141 @@
+import assert from "node:assert/strict";
+import { PGlite } from "@electric-sql/pglite";
+import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
+import { chromium } from "playwright";
+import { spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import bcrypt from "bcryptjs";
+import { randomUUID } from "node:crypto";
+const db = await PGlite.create();
+const schema = await readFile("schema.sql", "utf8");
+await db.exec(schema);
+await db.exec(schema);
+const pass = randomUUID();
+await db.query(
+  "insert into admin_users(email,hashed_password) values('staff@example.org',$1)",
+  [await bcrypt.hash(pass, 10)],
+);
+const socket = new PGLiteSocketServer({ db, port: 55438, host: "127.0.0.1" });
+await socket.start();
+const origin = "http://localhost:3329";
+const server = spawn(
+  process.execPath,
+  ["node_modules/next/dist/bin/next", "start", "-p", "3329", "-H", "127.0.0.1"],
+  {
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      DATABASE_URL: "postgresql://postgres@127.0.0.1:55438/postgres",
+      SESSION_SECRET: randomUUID() + randomUUID(),
+      BANK_NAME: "Example Bank",
+      BANK_ACCOUNT_NAME: "TEST ONLY",
+      BANK_ACCOUNT_NUMBER: "0000000000",
+    },
+  },
+);
+let browser;
+try {
+  for (let i = 0; i < 50; i++) {
+    if (
+      await fetch(origin + "/api/health")
+        .then((r) => r.ok)
+        .catch(() => false)
+    )
+      break;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  assert.equal((await fetch(origin + "/api/health")).status, 200);
+  console.log("PASS schema replay and readiness");
+  browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {},
+  );
+  const p = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  p.setDefaultTimeout(10000);
+  p.on("pageerror", (e) => console.error(e.message));
+  const click = (name) => p.getByRole("button", { name, exact: true }).click();
+  const fill = (key, val) => p.locator('[name="' + key + '"]').fill(val);
+  const visit = (path) => p.goto(origin + path, { waitUntil: "networkidle" });
+  await visit("/admin/dashboard");
+  assert.match(p.url(), /login/);
+  await fill("email", "staff@example.org");
+  await fill("password", pass);
+  await click("Sign in");
+  await p.locator("summary").first().click();
+  for (const [k, v] of Object.entries({
+    name: "Test bag",
+    category: "Travel",
+    price: "5000",
+    stock: "2",
+  }))
+    await fill(k, v);
+  await click("Save product");
+  await p.getByText(/Test bag · 2/).waitFor();
+  console.log("PASS staff login, protected dashboard, product creation");
+  await click("Sign out");
+  await p.waitForURL(origin + "/");
+  await visit("/category?category=Travel");
+  await p.getByText("Test bag").click();
+  await p.waitForURL("**/product?id=*");
+  await click("Add to cart");
+  await p.getByText(/View cart/).click();
+  await click("+");
+  await p.getByText(/Total.*10,000/).waitFor();
+  await p.getByText(/Checkout →/).click();
+  const details = async () => {
+    await fill("name", "QA Customer");
+    await fill("phone", "08000000000");
+    await fill("address", "Test address");
+    await click("Place order");
+  };
+  await p.getByText("Place order").waitFor();
+  await p.evaluate(() => {
+    const x = document.querySelector('[name="items"]');
+    const items = JSON.parse(x.value);
+    items[0].price = 1;
+    x.value = JSON.stringify(items);
+  });
+  await details();
+  await p.getByRole("alert").waitFor();
+  assert.equal((await db.query("select stock from products")).rows[0].stock, 2);
+  console.log("PASS tampered price rollback");
+  await visit("/checkout");
+  await details();
+  await p.getByText(/Example Bank/).waitFor();
+  const receipt = p.url();
+  assert.equal(
+    (await db.query("select total from orders")).rows[0].total,
+    10000,
+  );
+  assert.equal((await db.query("select stock from products")).rows[0].stock, 0);
+  assert.ok(
+    await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+  );
+  console.log("PASS mobile cart, checkout, stock and receipt");
+  await visit("/admin/login");
+  await fill("email", "staff@example.org");
+  await fill("password", pass);
+  await click("Sign in");
+  await click("Mark Paid");
+  await click("Mark Dispatched");
+  await click("Mark Delivered");
+  await p.getByText(/Delivered ·/).waitFor();
+  await p.goto(receipt);
+  await p.getByText(/Delivered/).waitFor();
+  console.log("PASS manual verification and fulfillment");
+  await db.exec("update products set stock=1");
+  await visit("/product?id=1");
+  await click("Add to cart");
+  await visit("/checkout");
+  await details();
+  await p.getByText(/Example Bank/).waitFor();
+  await visit("/admin/dashboard");
+  await click("Mark Cancelled");
+  await p.getByText(/Cancelled ·/).waitFor();
+  assert.equal((await db.query("select stock from products")).rows[0].stock, 1);
+  console.log("PASS cancellation restores reserved stock");
+} finally {
+  await browser?.close();
+  server.kill();
+  await socket.stop();
+  await db.close();
+}
