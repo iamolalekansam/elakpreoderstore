@@ -19,6 +19,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             <nav aria-label="Main navigation">
               <Link href="/category">Shop</Link>
               <Link href="/contact">Contact</Link>
+              <Link href="/track">Track order</Link>
+              <Link href="/account">My account</Link>
               <Link className="cart-link" href="/cart"><ShoppingBag size={19} /> Cart</Link>
             </nav>
           </div>

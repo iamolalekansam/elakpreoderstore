@@ -1,9 +1,9 @@
 import Photo from "./photo";
-import { logout, requireAdmin, saveProduct, transition, reviewPaymentReceipt } from "@/actions";
+import { logout, requireAdmin, saveProduct, transition, reviewPaymentReceipt, archiveProduct, createProductCategory, setShippingFee } from "@/actions";
 import { database } from "@/db";
 import { orders, products } from "@/db/schema";
 import { desc, sql } from "drizzle-orm";
-import { money, type Item } from "@/store";
+import { money, nextOrderStatuses, canSetShippingFee, type Item } from "@/store";
 export default async function Dashboard({
   searchParams,
 }: {
@@ -14,6 +14,7 @@ export default async function Dashboard({
   const n = Math.min(100000, Math.max(1, parseInt(page || "1", 10) || 1));
   const db = database();
   const list = await db.select().from(products).orderBy(products.name);
+  const {rows: categoryRows} = await db.$client.query<{name:string}>("select name from product_categories union select category from products order by name");
   const [{ total, pending }] = (await db.execute<{total: number; pending: number}>(sql`select count(*)::int as total, count(*) filter (where status = 'Pending Payment')::int as pending from orders`)).rows;
   const sales = await db
     .select()
@@ -26,7 +27,7 @@ export default async function Dashboard({
 
   const paymentRows = (
     await db.$client.query(
-      `SELECT id, payment_status
+      `SELECT id, payment_status, shipping_fee
        FROM orders
        WHERE id = ANY($1::int[])`,
       [orderIds]
@@ -36,6 +37,8 @@ export default async function Dashboard({
   const paymentStatuses = new Map<number, string>(
     paymentRows.map(r => [r.id, r.payment_status])
   );
+
+  const shippingFees = new Map<number, number | null>(paymentRows.map(r => [r.id, r.shipping_fee]));
 
   const receipts = (
     await db.$client.query(
@@ -68,7 +71,7 @@ export default async function Dashboard({
       <div className="admin-stats">
         <div className="stat"><p>Total orders</p><strong>{total}</strong></div>
         <div className="stat"><p>Awaiting payment</p><strong>{pending}</strong></div>
-        <div className="stat"><p>Products in catalogue</p><strong>{list.length}</strong></div>
+        <div className="stat"><p>Products in catalogue</p><strong>{list.filter(p => !p.archivedAt).length}</strong></div>
       </div>
       <nav className="admin-nav" aria-label="Dashboard sections"><a href="#orders">Orders</a><a href="#inventory">Inventory</a></nav>
       <div className="admin-columns">
@@ -219,21 +222,21 @@ export default async function Dashboard({
 
           <form action={transition}>
             <input type="hidden" name="id" value={o.id} />
-            {(o.status === "Pending Payment"
-              ? (paymentStatuses.get(o.id) === "Awaiting Approval"
-                ? []
-                : ["Cancelled"])
-              : o.status === "Paid"
-                ? ["Dispatched"]
-                : o.status === "Dispatched"
-                  ? ["Delivered"]
-                  : []
-            ).map((s) => (
+            {nextOrderStatuses(o.status, paymentStatuses.get(o.id) || "").map((s) => (
               <button key={s} name="status" value={s}>
                 Mark {s}
               </button>
             ))}
           </form>
+          {canSetShippingFee(o.status, paymentStatuses.get(o.id) || "") && (
+            <form action={setShippingFee}>
+              <input type="hidden" name="id" value={o.id} />
+              <label>Shipping fee in naira (not part of the product payment)
+                <input type="number" name="fee" min="0" max="2147483647" step="1" required defaultValue={shippingFees.get(o.id) ?? ""} />
+              </label>
+              <button>Save and notify customer</button>
+            </form>
+          )}
         </article>
       ))}
       <div className="pagination">
@@ -250,10 +253,16 @@ export default async function Dashboard({
             : "Refresh and check stock, price and image URL before retrying."}
         </p>
       )}
+      <form action={createProductCategory}>
+        <label>New product type / category<input name="categoryName" maxLength={50} required /></label>
+        <button>Create product type</button>
+      </form>
+      <p>Product types: {categoryRows.map(c => c.name).join(", ") || "No categories yet"}</p>
+      <datalist id="product-categories">{categoryRows.map(c => <option key={c.name} value={c.name} />)}</datalist>
       {[undefined, ...list].map((p) => (
         <details className="inventory-item" key={p?.id || 0}>
           <summary>
-            {p ? p.name + " · " + p.stock + " available" : "＋ Add product"}
+            {p ? p.name + " · " + p.stock + " available" + (p.archivedAt ? " · Archived" : "") : "＋ Add product"}
           </summary>
           <form action={saveProduct}>
             <input type="hidden" name="id" value={p?.id || ""} />
@@ -271,6 +280,7 @@ export default async function Dashboard({
               Category
               <input
                 name="category"
+                list="product-categories"
                 required
                 maxLength={50}
                 defaultValue={p?.category}
@@ -306,6 +316,11 @@ export default async function Dashboard({
             </label>
             <button>Save product</button>
           </form>
+          {p && <form action={archiveProduct}>
+            <input type="hidden" name="id" value={p.id} />
+            <p>{p.archivedAt ? "This product is hidden from the store." : "Archiving removes this product from the store while preserving stock and order history."}</p>
+            <button name="operation" value={p.archivedAt ? "restore" : "archive"}>{p.archivedAt ? "Restore product" : "Archive product"}</button>
+          </form>}
         </details>
       ))}
       </section>

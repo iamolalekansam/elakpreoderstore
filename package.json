@@ -10,6 +10,7 @@
     "setup": "node setup.mjs",
     "test": "node test.mjs",
     "test:checkout": "node test-checkout.mjs",
+    "test:customer-migration": "node test-customer-migration.mjs",
     "test:catalogue": "node test-catalogue.mjs",
     "test:production": "node test-production.mjs",
     "test:admin-setup": "node test-admin-setup.mjs",

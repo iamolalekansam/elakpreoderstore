@@ -27,7 +27,7 @@ function cartLines(value: unknown): CartLine[] {
   }
   return lines.sort((a, b) => a.id - b.id);
 }
-export async function reserveOrder(pool: Pool, form: FormData): Promise<string> {
+export async function reserveOrder(pool: Pool, form: FormData, customerId: string | null = null): Promise<string> {
   const name = required(form, "name", 100);
   const phone = required(form, "phone", 20);
   const address = required(form, "address", 500);
@@ -41,11 +41,11 @@ export async function reserveOrder(pool: Pool, form: FormData): Promise<string> 
     // Serialize identical receipt references; the unique index is a second safeguard.
     await client.query("select pg_advisory_xact_lock(hashtextextended($1,0))", [reference]);
     const [existing] = (await client.query(
-      "select customer_name,customer_phone,delivery_address,items from orders where reference=$1",
+      "select customer_name,customer_phone,delivery_address,items,customer_id from orders where reference=$1",
       [reference],
     )).rows;
     if (existing) {
-      const sameOrder = existing.customer_name === name &&
+      const sameOrder = existing.customer_id === customerId && existing.customer_name === name &&
         existing.customer_phone === phone && existing.delivery_address === address &&
         JSON.stringify(cartLines(existing.items)) === JSON.stringify(cart);
       if (!sameOrder) throw Error("Order reference already used");
@@ -56,7 +56,7 @@ export async function reserveOrder(pool: Pool, form: FormData): Promise<string> 
     let total = 0;
     for (const { id, quantity, price } of cart) {
       const [p] = (await client.query(
-        "update products set stock=stock-$1 where id=$2 and stock>=$1 returning name,price",
+        "update products set stock=stock-$1 where id=$2 and stock>=$1 and archived_at is null returning name,price",
         [quantity, id],
       )).rows;
       if (!p || price !== p.price) throw Error("Stock or price changed");
@@ -65,8 +65,8 @@ export async function reserveOrder(pool: Pool, form: FormData): Promise<string> 
       items.push({ id, name: p.name, price: p.price, quantity });
     }
     await client.query(
-      "insert into orders(customer_name,customer_phone,delivery_address,items,total,reference) values($1,$2,$3,$4,$5,$6)",
-      [name, phone, address, JSON.stringify(items), total, reference],
+      "insert into orders(customer_name,customer_phone,delivery_address,items,total,reference,customer_id) values($1,$2,$3,$4,$5,$6,$7)",
+      [name, phone, address, JSON.stringify(items), total, reference, customerId],
     );
     await client.query("COMMIT");
     return reference;

@@ -46,6 +46,19 @@ try {
   await assert.rejects(reserveOrder(pool, form(randomUUID(), [items[0],items[0]])));
   assert.deepEqual(await stock(), [1,2]);
   console.log("PASS rollback across multiple items and duplicate line validation");
+
+  await pool.query("update products set archived_at=now() where id=1");
+  await assert.rejects(reserveOrder(pool, form(randomUUID(), items)));
+  assert.deepEqual(await stock(),[1,2]);
+  await pool.query("update products set archived_at=null where id=1");
+  const account = (await pool.query("insert into customer_accounts(username,display_name,hashed_password) values('qa_customer','Test','fake-test-hash') returning id")).rows[0].id;
+  const ownedRef = randomUUID();
+  assert.equal(await reserveOrder(pool,form(ownedRef,items),account),ownedRef);
+  await assert.rejects(reserveOrder(pool,form(ownedRef,items)));
+  await assert.rejects(reserveOrder(pool,form(ownedRef,items),randomUUID()));
+  assert.equal(await reserveOrder(pool,form(ownedRef,items),account),ownedRef);
+  assert.deepEqual(await stock(),[0,2]);
+  console.log("PASS archived product sale blocked and account order retry ownership enforced");
 } finally {
   await pool?.end();
   await socket.stop();

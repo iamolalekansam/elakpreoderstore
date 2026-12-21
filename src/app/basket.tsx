@@ -2,7 +2,7 @@
 import { useState, useEffect } from "react";
 import { useFormStatus } from "react-dom";
 import Link from "next/link";
-import { type Item, money } from "@/store";
+import { type Item, money, shippingNotice } from "@/store";
 import { checkout } from "@/actions";
 function read(): Item[] {
   try {
@@ -55,7 +55,7 @@ function Submit() {
     <button disabled={pending}>{pending ? "Reserving…" : "Place order"}</button>
   );
 }
-export default function Basket({ pay = false }: { pay?: boolean }) {
+export default function Basket({ pay = false, customerName }: { pay?: boolean; customerName?: string }) {
   const [items, set] = useState<Item[] | null>(null);
   useEffect(() => {
     Promise.resolve().then(() => set(read()));
@@ -95,7 +95,7 @@ export default function Basket({ pay = false }: { pay?: boolean }) {
       <h2>
         Total {money(items.reduce((s, i) => s + i.quantity * i.price, 0))}
       </h2>
-      <p>Delivery is included. <Link href="/contact">Contact us to confirm delivery timeline.</Link></p>
+      <p>{shippingNotice}</p>
       {pay ? (
         <form action={checkout}>
           <input type="hidden" name="items" value={JSON.stringify(items)} />
@@ -106,7 +106,7 @@ export default function Basket({ pay = false }: { pay?: boolean }) {
           />
           <label>
             Full name
-            <input name="name" autoComplete="name" maxLength={100} required />
+            <input name="name" defaultValue={customerName} autoComplete="name" maxLength={100} required />
           </label>
           <label>
             Phone number
