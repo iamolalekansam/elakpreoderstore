@@ -40,3 +40,7 @@ Local build, lint, typecheck, catalogue seed tests and headless preview tests ve
 
 ### Hosted preview configuration
 Authenticated Vercel project settings confirmed DATABASE_URL is scoped to Preview (not Production). The three owner-supplied bank receiving values were saved as Preview-only secret environment variables, and their names/scopes were verified. The review branch is explicitly allowed to apply additive schema changes and seed the opening catalogue in that isolated preview database. Production remains excluded. A fresh preview deployment is required for the new bank settings.
+
+## Owner-approved production catalogue release
+
+Owner approved publishing the latest store at the public Vercel domain with all preorder quantities closed. Production-only receiving settings and a new independent session secret were saved in Vercel. The existing dedicated Supabase integration is used in Production; the Preview deployment continues using Neon. The explicit one-time production build flag invokes an additive, transactional schema and catalogue setup, limits database API access, and refuses to open existing active inventory. Staff account provisioning and full production checkout acceptance remain outstanding; no customer payments or reservations are enabled.

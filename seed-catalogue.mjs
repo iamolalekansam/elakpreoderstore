@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 
-export async function seedCatalogue(client) {
+export async function seedCatalogue(client, { transaction = true } = {}) {
   const products = JSON.parse(await readFile(new URL("./catalogue.json", import.meta.url), "utf8"));
-  await client.query("BEGIN");
+  if (transaction) await client.query("BEGIN");
   try {
     // Catalogue entries start closed. Never overwrite a staff price, photo or stock edit.
     for (const product of products) {
@@ -11,9 +11,9 @@ export async function seedCatalogue(client) {
         [product.key, product.name, product.price, product.category, product.description, [product.image]],
       );
     }
-    await client.query("COMMIT");
+    if (transaction) await client.query("COMMIT");
   } catch (error) {
-    await client.query("ROLLBACK");
+    if (transaction) await client.query("ROLLBACK");
     throw error;
   }
 }

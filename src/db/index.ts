@@ -2,9 +2,12 @@ import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 const cache = globalThis as typeof globalThis & { elak?: Pool };
 export function database() {
-  if (!process.env.DATABASE_URL) throw Error("Missing database configuration");
+  const connectionString = process.env.VERCEL_ENV === "production"
+    ? (process.env.ELAK_STORE_POSTGRES_URL || process.env.DATABASE_URL)
+    : process.env.DATABASE_URL;
+  if (!connectionString) throw Error("Missing database configuration");
   const pool = (cache.elak ??= new Pool({
-    connectionString: process.env.DATABASE_URL,
+    connectionString,
     max: process.env.ELAK_TEST === "1" ? 1 : 3,
     connectionTimeoutMillis: 5000,
     idleTimeoutMillis: 10000,
