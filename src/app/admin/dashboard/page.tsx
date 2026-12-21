@@ -134,3 +134,4 @@ export default async function Dashboard({
     </main>
   );
 }
+export const dynamic = "force-dynamic";
