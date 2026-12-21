@@ -137,11 +137,256 @@ try {
     await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
   );
   console.log("PASS mobile cart, checkout, stock and receipt");
+  // Reject an invalid receipt.
+  await p.locator("[name=receipt]").setInputFiles({
+    name: "invalid.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("This is not a valid image"),
+  });
+
+  await p.locator("form").filter({
+    has: p.locator("[name=receipt]")
+  }).locator("button[type=submit]").click();
+
+  await p.getByText(/Invalid receipt/).waitFor();
+
+  assert.equal(
+    (await db.query("SELECT count(*)::int AS count FROM payment_receipts")).rows[0].count,
+    0
+  );
+
+  console.log("PASS invalid receipt rejected");
+
+  // Generate a valid payment receipt.
+  const receiptImage = await sharp({
+    create: {
+      width: 400,
+      height: 300,
+      channels: 3,
+      background: "white"
+    }
+  }).png().toBuffer();
+
+  const uploadReceipt = async () => {
+    await p.locator("[name=receipt]").setInputFiles({
+      name: "payment.png",
+      mimeType: "image/png",
+      buffer: receiptImage,
+    });
+
+    await p.locator("form").filter({
+      has: p.locator("[name=receipt]")
+    }).locator("button[type=submit]").click();
+
+    await p.getByText(
+      "Your payment receipt has been submitted successfully."
+    ).waitFor();
+  };
+
+  await uploadReceipt();
+
+  assert.equal(
+    (await db.query("SELECT payment_status FROM orders")).rows[0].payment_status,
+    "Awaiting Approval"
+  );
+
+  console.log("PASS valid receipt submission");
+
+  const firstReceipt = (
+    await db.query("SELECT id FROM payment_receipts")
+  ).rows[0].id;
+
+  // Verify that a customer cannot download private receipts.
+  const unauthorized = await p.request.get(
+    origin + "/api/admin/receipts/" + firstReceipt,
+    { maxRedirects: 0 }
+  );
+
+  assert.ok(
+    [302, 303, 307, 308, 401, 403].includes(unauthorized.status()),
+    "Unauthorized receipt access was not blocked"
+  );
+
+  console.log("PASS unauthorized receipt access blocked");
+
+  // Administrator login.
   await visit("/admin/login");
   await fill("email", "staff@example.org");
   await fill("password", pass);
   await click("Sign in");
-  await click("Mark Paid");
+
+  await p.getByRole("button", {
+    name: "Reject payment",
+    exact: true
+  }).waitFor();
+
+  // Verify authorized receipt access.
+  const authorized = await p.request.get(
+    origin + "/api/admin/receipts/" + firstReceipt
+  );
+
+  assert.equal(authorized.status(), 200);
+
+  assert.match(
+    authorized.headers()["content-disposition"],
+    /attachment/
+  );
+
+  console.log("PASS authorized private receipt download");
+
+  // Reject the first receipt.
+  await p.locator("[name=reason]").fill(
+    "Transfer could not be confirmed in the bank account."
+  );
+
+  await click("Reject payment");
+
+  await p.getByText(
+    "Payment review saved successfully."
+  ).waitFor();
+
+  assert.equal(
+    (await db.query("SELECT payment_status FROM orders")).rows[0].payment_status,
+    "Rejected"
+  );
+
+  console.log("PASS administrator rejection");
+
+  // Customer resubmits after rejection.
+  await p.goto(receipt);
+
+  await p.getByText(
+    /Transfer could not be confirmed/
+  ).waitFor();
+
+  await uploadReceipt();
+
+  assert.equal(
+    (await db.query("SELECT payment_status FROM orders")).rows[0].payment_status,
+    "Awaiting Approval"
+  );
+
+  console.log("PASS customer receipt resubmission");
+
+  // Approve the replacement receipt.
+  await visit("/admin/dashboard");
+
+  // Attempt approval without bank confirmation.
+  await p.locator("[name=bankVerified]").evaluate(
+    element => element.removeAttribute("required")
+  );
+
+  await click("Approve payment");
+
+  await p.getByText(
+    "Confirm the actual bank transfer before approving."
+  ).waitFor();
+
+  assert.equal(
+    (await db.query(
+      "SELECT payment_status FROM orders"
+    )).rows[0].payment_status,
+    "Awaiting Approval"
+  );
+
+  console.log("PASS approval without bank confirmation blocked");
+
+  await visit("/admin/dashboard");
+
+  // Open the same pending receipt in two administrator tabs.
+  const secondContext = await p.context().browser().newContext({
+    storageState: await p.context().storageState()
+  });
+
+  const secondAdmin = await secondContext.newPage();
+
+  await secondAdmin.goto(
+    origin + "/admin/dashboard",
+    { waitUntil: "networkidle" }
+  );
+
+  await p.locator("[name=bankVerified]").check();
+  await secondAdmin.locator("[name=bankVerified]").check();
+
+  // Submit both approvals concurrently.
+  await Promise.all([
+    click("Approve payment"),
+    secondAdmin.getByRole("button", {
+      name: "Approve payment",
+      exact: true
+    }).click()
+  ]);
+
+  await Promise.all([
+    p.waitForURL(/success=payment-reviewed|error=already-reviewed/),
+    secondAdmin.waitForURL(/success=payment-reviewed|error=already-reviewed/)
+  ]);
+
+  const outcomes = [p.url(), secondAdmin.url()];
+
+  assert.equal(
+    outcomes.filter(u => u.includes("success=payment-reviewed")).length,
+    1
+  );
+
+  assert.equal(
+    outcomes.filter(u => u.includes("error=already-reviewed")).length,
+    1
+  );
+
+  const approvalCount = (
+    await db.query(
+      "SELECT count(*)::int AS count FROM payment_audit WHERE new_status='Approved'"
+    )
+  ).rows[0].count;
+
+  assert.equal(approvalCount, 1);
+
+  console.log("PASS concurrent and duplicate payment approval blocked");
+
+  await secondContext.close();
+
+  await visit("/admin/dashboard?success=payment-reviewed");
+
+  await p.getByText(
+    "Payment review saved successfully."
+  ).waitFor();
+
+  const approvedOrder = (
+    await db.query("SELECT status, payment_status FROM orders")
+  ).rows[0];
+
+  assert.equal(approvedOrder.status, "Paid");
+  assert.equal(approvedOrder.payment_status, "Approved");
+
+  assert.equal(
+    await p.getByRole("button", {
+      name: "Approve payment",
+      exact: true
+    }).count(),
+    0
+  );
+
+  console.log("PASS payment approval and approval button removal");
+
+  // Confirm payment audit history.
+  const history = (
+    await db.query(
+      "SELECT action, new_status, admin_id FROM payment_audit ORDER BY created_at"
+    )
+  ).rows;
+
+  assert.equal(history.length, 4);
+
+  assert.deepEqual(
+    history.map(x => x.new_status),
+    ["Awaiting Approval", "Rejected", "Awaiting Approval", "Approved"]
+  );
+
+  assert.ok(history[1].admin_id);
+  assert.ok(history[3].admin_id);
+
+  console.log("PASS payment audit history");
   await click("Mark Dispatched");
   await click("Mark Delivered");
   await p.getByText(/Delivered ·/).waitFor();
