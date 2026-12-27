@@ -1,5 +1,6 @@
 import type { Pool } from "pg";
 import type { Item } from "./store";
+import { effectiveAvailability, preorderTerms, preorderTermsVersion } from "./store.ts";
 
 const MAX_INT = 2147483647;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -54,19 +55,35 @@ export async function reserveOrder(pool: Pool, form: FormData, customerId: strin
     }
     const items: Item[] = [];
     let total = 0;
+    let type: "regular" | "preorder" | undefined;
+    let months = 0;
     for (const { id, quantity, price } of cart) {
       const [p] = (await client.query(
-        "update products set stock=stock-$1 where id=$2 and stock>=$1 and archived_at is null returning name,price",
-        [quantity, id],
+        "select name,price,stock,availability,arrival_months from products where id=$1 and archived_at is null for update", [id]
       )).rows;
       if (!p || price !== p.price) throw Error("Stock or price changed");
+      const availability = effectiveAvailability(p.stock,p.availability);
+      if (availability === "Out of Stock") throw Error("Product unavailable");
+      const itemType = availability === "Available for Pre-order" ? "preorder" : "regular";
+      if (type && type !== itemType) throw Error("Mixed cart: check out separately");
+      type = itemType;
+      if (itemType === "regular") {
+        if (p.stock < quantity) throw Error("Stock changed");
+        await client.query("update products set stock=stock-$1 where id=$2",[quantity,id]);
+      } else {
+        months = Math.max(months,p.arrival_months);
+      }
       total += p.price * quantity;
       if (total > MAX_INT) throw Error("Order total too large");
-      items.push({ id, name: p.name, price: p.price, quantity });
+      items.push({ id, name: p.name, price: p.price, quantity, availability, ...(itemType === "preorder" ? {arrivalMonths:p.arrival_months} : {}) });
     }
+    const preorder = type === "preorder";
+    if (preorder && (form.get("preorderAgreement") !== "yes" || form.get("termsVersion") !== preorderTermsVersion || Number(form.get("arrivalMonths")) !== months))
+      throw Error("Pre-order agreement required or arrival estimate changed");
+    if (!preorder && form.get("preorderAgreement") === "yes") throw Error("Availability changed");
     await client.query(
-      "insert into orders(customer_name,customer_phone,delivery_address,items,total,reference,customer_id) values($1,$2,$3,$4,$5,$6,$7)",
-      [name, phone, address, JSON.stringify(items), total, reference, customerId],
+      "insert into orders(customer_name,customer_phone,delivery_address,items,total,reference,customer_id,order_type,status,arrival_months,terms_accepted_at,terms_version,terms_text) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,case when $8='preorder' then now() else null end,$11,$12)",
+      [name, phone, address, JSON.stringify(items), total, reference, customerId, type, preorder ? "Pre-order placed" : "Pending Payment", preorder ? months : null, preorder ? preorderTermsVersion : null, preorder ? preorderTerms(months) : null],
     );
     await client.query("COMMIT");
     return reference;

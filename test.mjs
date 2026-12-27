@@ -101,7 +101,7 @@ try {
   await checkLayout("storefront");
   console.log("PASS image upload, database storage, public rendering and responsive layout");
   await p.getByText("Test bag").click();
-  await p.waitForURL("**/product?id=*");
+  await p.waitForURL("**/product/test-bag-*");
   await click("Add to cart");
   await p.getByText(/View cart/).click();
   await click("+");

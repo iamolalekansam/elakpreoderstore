@@ -5,9 +5,9 @@ import { currentCustomer } from "@/customer-session";
 export default async function Checkout({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; group?: string }>;
 }) {
-  const { error } = await searchParams;
+  const { error, group } = await searchParams;
   const customer = await currentCustomer();
   return (
     <main>
@@ -23,7 +23,7 @@ export default async function Checkout({
       {bank() ? (
         <>
           {!customer && <p><Link className="text-link" href="/account/login">Sign in</Link> to track this order in your account, or continue as a guest.</p>}
-          <Basket pay customerName={customer?.display_name} />
+          <Basket pay customerName={customer?.display_name} group={group === "regular" || group === "preorder" ? group : undefined} />
         </>
       ) : (
         <p>

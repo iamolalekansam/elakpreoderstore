@@ -1,8 +1,9 @@
 import Image from "next/image";
 import { database } from "@/db";
 import { products } from "@/db/schema";
-import { money, shippingNotice } from "@/store";
+import { money, shippingNotice, effectiveAvailability, preorderTerms } from "@/store";
 import Link from "next/link";
+import ShareProduct from "./product/share";
 import { Add } from "./basket";
 import openingCatalogue from "../../catalogue.json";
 import { ArrowLeft, ArrowRight, PackageOpen, Search } from "lucide-react";
@@ -24,7 +25,7 @@ export default async function Shop({
   const readOnlyPreview = process.env.VERCEL_ENV === "preview" && (!dbList || dbList.length === 0);
   const list = readOnlyPreview ? openingCatalogue.map((p, index) => ({
     id: -(index + 1), name: p.name, price: p.price, category: p.category,
-    description: p.description, images: [p.image], stock: 0,
+    description: p.description, images: [p.image], stock: 0, availability: "Out of Stock", arrivalMonths: 3, slug: "",
   })) : dbList?.filter(p => !p.archivedAt);
   const shown = list?.filter(
     (p) =>
@@ -65,7 +66,7 @@ export default async function Shop({
           </nav>
         </>
       )}
-      {(readOnlyPreview || (list && list.length > 0 && list.every((p) => p.stock === 0))) && <p className="catalogue-notice" role="status">Preorders will open when quantities are confirmed.</p>}
+      {(readOnlyPreview || (list && list.length > 0 && list.every((p) => effectiveAvailability(p.stock,p.availability) === "Out of Stock"))) && <p className="catalogue-notice" role="status">Products will become available when inventory or pre-orders are opened.</p>}
       {!list ? (
         <div className="empty-state"><PackageOpen size={40} /><h2>Catalogue unavailable</h2><p>Please try again later.</p></div>
       ) : !shown?.length ? (
@@ -77,22 +78,27 @@ export default async function Shop({
         </div>
       ) : (
         <div id={id ? undefined : "products"} className={id ? "detail" : "product-grid"}>
-          {shown.map((p) => (
+          {shown.map((p) => {
+            const availability = effectiveAvailability(p.stock,p.availability);
+            const href = p.slug ? "/product/"+p.slug : "/product?id="+p.id;
+            return (
             <article className={id ? "product-detail" : "product-card"} key={p.id}>
-              <Link className="photo" href={"/product?id=" + p.id} aria-label={"View " + p.name}>
+              <Link className="photo" href={href} aria-label={"View " + p.name}>
                 {p.images?.[0] ? <Image width={720} height={576} unoptimized referrerPolicy="no-referrer" loading="lazy" alt={p.name} src={p.images[0]} /> : <PackageOpen size={56} aria-hidden="true" />}
               </Link>
               <div className="product-info">
-                <div className="product-meta"><small>{p.category}</small><span className={"stock " + (!p.stock ? "sold" : "")}>{p.stock ? p.stock + " available" : "Preorders closed"}</span></div>
-                <Link href={"/product?id=" + p.id}><h2>{p.name}</h2></Link>
+                <div className="product-meta"><small>{p.category}</small><span className={"stock " + (availability === "Out of Stock" ? "sold" : "")}>{availability}</span></div>
+                <Link href={href}><h2>{p.name}</h2></Link>
                 <p className="product-price">{money(p.price)}</p>
-                <small className="delivery-note">Shipping fee notified after arrival</small>
+                <small className="delivery-note">{availability === "Available for Pre-order" ? "Estimated arrival in Nigeria: "+p.arrivalMonths+" months · Shipping and delivery excluded" : "Shipping fee notified after arrival"}</small>
+                {id && availability === "Available for Pre-order" && <p>{preorderTerms(p.arrivalMonths)}</p>}
                 {id && <p><Link href="/contact">Contact us to confirm delivery timeline</Link>.</p>}
                 {id && p.description && <p className="description">{p.description}</p>}
-                <div className="product-action"><Add product={{ id: p.id, name: p.name, price: p.price, quantity: 1 }} stock={p.stock} /></div>
+                <div className="product-action"><Add product={{ id: p.id, name: p.name, price: p.price, quantity: 1, availability, arrivalMonths:p.arrivalMonths }} stock={p.stock} /></div>
+                {p.slug && <ShareProduct path={href} name={p.name} compact={!id} />}
               </div>
             </article>
-          ))}
+          );})}
         </div>
       )}
     </main>

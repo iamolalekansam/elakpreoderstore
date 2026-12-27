@@ -1,4 +1,4 @@
-import { bank, money, shippingNotice, type Item } from "@/store";
+import { bank, money, shippingNotice, milestones, outstanding, type PaymentObligation, type Item } from "@/store";
 import { database } from "@/db";
 import { currentCustomer } from "@/customer-session";
 import Link from "next/link";
@@ -30,6 +30,10 @@ export default async function Confirmation({
         o.id,
         o.customer_id,
         o.status,
+        o.order_type,
+        o.arrival_months,
+        o.terms_text,
+        o.terms_accepted_at,
         o.items,
         o.shipping_fee,
         o.shipping_fee_updated_at,
@@ -39,7 +43,7 @@ export default async function Confirmation({
           SELECT rejection_reason
           FROM payment_receipts
           WHERE order_id = o.id
-            AND status = 'Rejected'
+            AND status = 'Rejected' AND payment_type='product'
           ORDER BY uploaded_at DESC
           LIMIT 1
         ) AS rejection_reason
@@ -52,6 +56,12 @@ export default async function Confirmation({
   if (!o) notFound();
 
   const b = bank();
+  const isPreorder = o.order_type === "preorder";
+  const {rows: payments} = await database().$client.query<PaymentObligation>(
+    "select p.payment_type,p.amount,p.status,(select rejection_reason from payment_receipts r where r.order_id=p.order_id and r.payment_type=p.payment_type and r.status='Rejected' order by uploaded_at desc limit 1) as rejection_reason from order_payments p where p.order_id=$1 order by case p.payment_type when 'product' then 1 when 'international_shipping' then 2 else 3 end",[o.id]
+  );
+  const balance = outstanding(payments);
+  const current = milestones.indexOf(o.status as typeof milestones[number]);
   const {rows: trackingEvents} = await database().$client.query<{id: string; status: string; created_at: Date}>(
     "select id,status,created_at from order_tracking_events where order_id=$1 order by created_at,id", [o.id]
   );
@@ -66,12 +76,13 @@ export default async function Confirmation({
     <main>
       <Clear reference={ref} />
 
-      <h1>Order received</h1>
+      <h1>{isPreorder ? "Pre-order received" : "Order received"}</h1>
 
       <article>
         <h2>{money(o.total)} · {o.status}</h2>
 
         <p>Reference · {ref}</p>
+        {isPreorder && <><p>Estimated arrival in Nigeria: {o.arrival_months} months from order date</p><p>{o.terms_text}</p><p>Agreement accepted at {new Date(o.terms_accepted_at).toLocaleString("en-NG",{timeZone:"Africa/Lagos"})}</p></>}
         <p>Order fulfilment: <strong>{o.status}</strong></p>
         {o.customer_id && <>
           <h3>Items ordered</h3>
@@ -79,13 +90,14 @@ export default async function Confirmation({
         </>}
         <section className="tracking-summary">
           <h3>Order tracking</h3>
+          {isPreorder && o.status !== "Cancelled" && <ol className="preorder-milestones">{milestones.map((m,i)=><li key={m}>{i<=current ? "✓ " : ""}{m}{m===o.status ? " (current)" : ""}</li>)}</ol>}
           {trackingEvents.length > 0 ? <ol>{trackingEvents.map(e => <li key={e.id}><strong>{e.status}</strong> · {e.created_at.toLocaleString("en-NG", {timeZone:"Africa/Lagos"})}</li>)}</ol> : <p>Current status: {o.status}</p>}
-          {o.status !== "Cancelled" && <p role="status">{o.shipping_fee === null ? shippingNotice : "Shipping fee: " + money(o.shipping_fee) + ". Contact the store to arrange shipping."}</p>}
+          {!isPreorder && o.status !== "Cancelled" && <p role="status">{o.shipping_fee === null ? shippingNotice : "Shipping fee: " + money(o.shipping_fee) + ". Contact the store to arrange shipping."}</p>}
         </section>
         {customer && <p><Link className="text-link" href="/account">Back to my orders and notifications</Link></p>}
 
         {success === "receipt" &&
-          o.payment_status === "Awaiting Approval" && (
+          payments.some(p=>p.status === "Awaiting Approval") && (
           <p role="status" style={{ color: "#166534" }}>
             Your payment receipt has been submitted successfully.
           </p>
@@ -97,12 +109,11 @@ export default async function Confirmation({
           </p>
         )}
 
-        {o.status === "Pending Payment" &&
-          o.payment_status === "Unpaid" &&
+        {o.status !== "Cancelled" && payments.some(p=>["Unpaid","Rejected"].includes(p.status)) &&
           (b ? (
             <>
               <p>
-                Transfer the exact amount using your reference
+                Transfer the exact amount for the relevant payment stage using your reference
                 as the narration.
               </p>
 
@@ -120,11 +131,10 @@ export default async function Confirmation({
           ))}
 
         {o.status !== "Cancelled" ? (
-          <ReceiptForm
-            reference={ref}
-            paymentStatus={o.payment_status}
-            rejectionReason={o.rejection_reason}
-          />
+          <>
+            {isPreorder && <p>Known outstanding balance: <strong>{money(balance.amount)}</strong>{balance.unknown > 0 && " + "+balance.unknown+" fee(s) awaiting communication. Not fully paid."}</p>}
+            {payments.map(p=><ReceiptForm key={p.payment_type} reference={ref} paymentType={p.payment_type} amount={p.amount} paymentStatus={p.status} rejectionReason={p.rejection_reason}/>)}
+          </>
         ) : (
           <p role="alert">
             This order has been cancelled. Do not make any payment.

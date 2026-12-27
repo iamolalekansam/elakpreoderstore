@@ -1,6 +1,7 @@
 "use client";
 
 import { useFormStatus } from "react-dom";
+import { money, paymentLabels, type PaymentType } from "@/store";
 import { submitPaymentReceipt } from "../../actions";
 
 function SubmitButton() {
@@ -28,11 +29,13 @@ function SubmitButton() {
 export default function ReceiptForm({
   reference,
   paymentStatus,
-  rejectionReason
+  rejectionReason, paymentType="product", amount
 }: {
   reference: string;
   paymentStatus: string;
   rejectionReason?: string | null;
+  paymentType?: PaymentType;
+  amount?: number | null;
 }) {
   return (
     <section
@@ -43,12 +46,14 @@ export default function ReceiptForm({
         borderRadius: 12
       }}
     >
-      <h2>Payment Verification</h2>
+      <h2>{paymentLabels[paymentType]}</h2>
+      {amount !== undefined && <p>{amount === null ? "Fee not yet communicated" : money(amount)}</p>}
 
       <p>
         Payment status: <strong>{paymentStatus}</strong>
       </p>
 
+      {paymentStatus === "Awaiting Fee" && <p>Wait for the store to communicate this fee. Do not pay yet.</p>}
       {paymentStatus === "Awaiting Approval" && (
         <p>
           Your receipt has been received.
@@ -82,17 +87,18 @@ export default function ReceiptForm({
             value={reference}
           />
 
+          <input type="hidden" name="paymentType" value={paymentType}/>
           <p>
             After completing your bank transfer,
             upload your payment receipt below.
           </p>
 
-          <label htmlFor="payment-receipt">
+          <label htmlFor={"payment-receipt-"+paymentType}>
             Select payment receipt
           </label>
 
           <input
-            id="payment-receipt"
+            id={"payment-receipt-"+paymentType}
             name="receipt"
             type="file"
             accept="image/jpeg,image/png,image/webp"
