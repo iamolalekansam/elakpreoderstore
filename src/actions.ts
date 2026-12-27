@@ -7,7 +7,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { compare, hash } from "bcryptjs";
 import { setupConfig, verifySetupToken } from "./admin-setup";
-import { bank, nextOrderStatuses, canSetShippingFee, type Item } from "./store";
+import { bank, nextOrderStatuses, canSetShippingFee, availabilityOptions, preorderNext, milestones, paymentTypes, type PaymentType, type Item } from "./store";
 import { reserveOrder } from "./checkout";
 import { currentCustomer } from "./customer-session";
 const pool = () => database().$client;
@@ -123,7 +123,10 @@ export async function saveProduct(f: FormData) {
   const price = Number(field(f, "price")),
     stock = Number(field(f, "stock"));
   const image = String(f.get("image") || "").trim();
+  const availability = String(f.get("availability") ?? "In Stock");
+  const months = Number(f.get("arrivalMonths") ?? 3);
   if (
+    !availabilityOptions.some(a => a === availability) || !Number.isInteger(months) || months < 1 || months > 24 ||
     !Number.isInteger(price) ||
     price < 1 ||
     price > 2147483647 ||
@@ -173,17 +176,17 @@ export async function saveProduct(f: FormData) {
     const [saved] = (
       f.get("id")
         ? await client.query(
-            "update products set name=$1,category=$2,price=$3,stock=$4,description=$5,images=case when $9 and (images[1] like '/api/photo?%' or images[1] like '/products/%') then images else $6::text[] end where id=$7 and stock=$8 returning id,images",
+            "update products set name=$1,category=$2,price=$3,stock=$4,description=$5,images=case when $9 and (images[1] like '/api/photo?%' or images[1] like '/products/%') then images else $6::text[] end,availability=$10,arrival_months=$11 where id=$7 and stock=$8 returning id,images",
             [
               ...values,
               f.get("id"),
               f.get("previous"),
-              !url && !f.has("remove"),
+              !url && !f.has("remove"), availability, months,
             ],
           )
         : await client.query(
-            "insert into products(name,category,price,stock,description,images) values($1,$2,$3,$4,$5,$6) returning id,images",
-            values,
+            "insert into products(name,category,price,stock,description,images,availability,arrival_months) values($1,$2,$3,$4,$5,$6,$7,$8) returning id,images",
+            [...values,availability,months],
           )
     ).rows;
     if (saved) await client.query("insert into product_categories(name) values($1) on conflict do nothing", [values[1]]);
@@ -218,11 +221,12 @@ export async function transition(f: FormData) {
     const [order] = (
       await client.query("select * from orders where id=$1 for update", [id])
     ).rows;
+    const payments = order?.order_type === "preorder" ? (await client.query("select payment_type,amount,status from order_payments where order_id=$1",[id])).rows : [];
     if (
       order &&
-      nextOrderStatuses(order.status, order.payment_status).includes(status)
+      (order.order_type === "preorder" ? preorderNext(order.status,payments) : nextOrderStatuses(order.status, order.payment_status)).includes(status)
     ) {
-      if (status === "Cancelled")
+      if (status === "Cancelled" && order.order_type !== "preorder")
         for (const i of order.items as Item[])
           await client.query("update products set stock=stock+$1 where id=$2", [
             i.quantity,
@@ -244,14 +248,16 @@ export async function transition(f: FormData) {
   revalidatePath("/", "layout");
 }
 export async function checkout(f: FormData) {
-  if (!bank()) redirect("/checkout?error=bank");
-  if (!(await allowed("checkout"))) redirect("/checkout?error=limit");
+  const group = f.get("group");
+  const suffix = group === "regular" || group === "preorder" ? "&group="+group : "";
+  if (!bank()) redirect("/checkout?error=bank"+suffix);
+  if (!(await allowed("checkout"))) redirect("/checkout?error=limit"+suffix);
   let ref: string;
   try {
     const customer = await currentCustomer();
     ref = await reserveOrder(pool(), f, customer?.id ?? null);
   } catch {
-    redirect("/checkout?error=order");
+    redirect("/checkout?error=order"+suffix);
   }
   revalidatePath("/", "layout");
   redirect("/order-confirmation?ref=" + ref);
@@ -265,6 +271,8 @@ export async function submitPaymentReceipt(f: FormData) {
   }
 
   const destination = "/order-confirmation?ref=" + ref;
+  const type = String(f.get("paymentType") ?? "product") as PaymentType;
+  if (!paymentTypes.includes(type)) redirect(destination + "&error=status");
   const customer = await currentCustomer();
 
   if (!(await allowed("receipt-upload"))) {
@@ -293,53 +301,26 @@ export async function submitPaymentReceipt(f: FormData) {
   try {
     await client.query("BEGIN");
 
-    const [order] = (
-      await client.query(
-        "SELECT id, status, payment_status FROM orders WHERE reference=$1 AND (customer_id IS NULL OR customer_id=$2::uuid) FOR UPDATE",
-        [ref, customer?.id ?? null]
-      )
-    ).rows;
-
-    if (
-      order &&
-      order.status === "Pending Payment" &&
-      ["Unpaid", "Rejected"].includes(order.payment_status)
-    ) {
-      const [saved] = (
-        await client.query(
-          `INSERT INTO payment_receipts
-           (order_id, file_name, mime_type, file_data, file_size)
-           VALUES ($1,$2,$3,$4,$5)
-           RETURNING id`,
-          [
-            order.id,
-            receipt.fileName,
-            receipt.mimeType,
-            receipt.data,
-            receipt.fileSize
-          ]
-        )
-      ).rows;
-
-      await client.query(
-        "UPDATE orders SET payment_status='Awaiting Approval' WHERE id=$1",
-        [order.id]
-      );
-
-      await client.query(
-        `INSERT INTO payment_audit
-         (order_id, receipt_id, action, previous_status, new_status)
-         VALUES ($1,$2,$3,$4,$5)`,
-        [
-          order.id,
-          saved.id,
-          "Receipt Submitted",
-          order.payment_status,
-          "Awaiting Approval"
-        ]
-      );
-
-      accepted = true;
+    const [order] = (await client.query(
+      "SELECT id,status,order_type FROM orders WHERE reference=$1 AND (customer_id IS NULL OR customer_id=$2::uuid) FOR UPDATE",
+      [ref, customer?.id ?? null]
+    )).rows;
+    if (order && order.status !== "Cancelled" && (order.order_type === "preorder" || (type === "product" && order.status === "Pending Payment"))) {
+      const [payment] = (await client.query("select amount,status from order_payments where order_id=$1 and payment_type=$2 for update",[order.id,type])).rows;
+      if (payment && payment.amount !== null && payment.amount > 0 && ["Unpaid","Rejected"].includes(payment.status)) {
+        // A single transfer must not be reused as evidence for another obligation.
+        const duplicate = await client.query("select id from payment_receipts where order_id=$1 and payment_type<>$2 and file_data=$3 and status in ('Awaiting Approval','Approved')",[order.id,type,receipt.data]);
+        if (!duplicate.rowCount) {
+          const [saved] = (await client.query(
+            "insert into payment_receipts(order_id,payment_type,file_name,mime_type,file_data,file_size,expected_amount) values($1,$2,$3,$4,$5,$6,$7) returning id",
+            [order.id,type,receipt.fileName,receipt.mimeType,receipt.data,receipt.fileSize,payment.amount]
+          )).rows;
+          if (type === "product") await client.query("update orders set payment_status='Awaiting Approval' where id=$1",[order.id]);
+          else await client.query("update order_payments set status='Awaiting Approval',updated_at=now() where order_id=$1 and payment_type=$2",[order.id,type]);
+          await client.query("insert into payment_audit(order_id,receipt_id,payment_type,action,previous_status,new_status) values($1,$2,$3,'Receipt Submitted',$4,'Awaiting Approval')",[order.id,saved.id,type,payment.status]);
+          accepted = true;
+        }
+      }
     }
 
     await client.query("COMMIT");
@@ -397,69 +378,26 @@ export async function reviewPaymentReceipt(f: FormData) {
   try {
     await client.query("BEGIN");
 
-    const [order] = (
-      await client.query(
-        `SELECT o.id, o.status, o.payment_status
-         FROM orders o
-         JOIN payment_receipts r ON r.order_id = o.id
-         WHERE r.id = $1
-         FOR UPDATE OF o`,
-        [receiptId]
-      )
-    ).rows;
-
-    if (
-      order &&
-      order.status === "Pending Payment" &&
-      order.payment_status === "Awaiting Approval"
-    ) {
-      const result = await client.query(
-        `UPDATE payment_receipts
-         SET status = $1,
-             rejection_reason = $2,
-             reviewed_at = now(),
-             reviewed_by = $3
-         WHERE id = $4
-           AND status = 'Awaiting Approval'
-         RETURNING id`,
-        [
-          decision,
-          decision === "Rejected" ? reason : null,
-          adminId,
-          receiptId
-        ]
-      );
-
-      if (result.rowCount === 1) {
-        await client.query(
-          `UPDATE orders
-           SET payment_status = $1::varchar,
-               status = CASE
-                 WHEN $1::varchar = 'Approved' THEN 'Paid'
-                 ELSE status
-               END
-           WHERE id = $2`,
-          [decision, order.id]
-        );
-
-        await client.query(
-          `INSERT INTO payment_audit
-           (order_id, receipt_id, action,
-            previous_status, new_status,
-            admin_id, reason)
-           VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-          [
-            order.id,
-            receiptId,
-            "Receipt " + decision,
-            "Awaiting Approval",
-            decision,
-            adminId,
-            decision === "Rejected" ? reason : null
-          ]
-        );
-
-        reviewed = true;
+    const [order] = (await client.query(
+      "select o.id,o.status,o.order_type,r.payment_type,r.expected_amount from orders o join payment_receipts r on r.order_id=o.id where r.id=$1 for update of o",[receiptId]
+    )).rows;
+    if (order && order.status !== "Cancelled" && (order.order_type === "preorder" || order.status === "Pending Payment")) {
+      const type = order.payment_type as PaymentType;
+      const [payment] = (await client.query("select amount,status from order_payments where order_id=$1 and payment_type=$2 for update",[order.id,type])).rows;
+      if (payment && payment.amount > 0 && (order.expected_amount === null || order.expected_amount === payment.amount) && payment.status === "Awaiting Approval") {
+        const result = await client.query("update payment_receipts set status=$1,rejection_reason=$2,reviewed_at=now(),reviewed_by=$3 where id=$4 and status='Awaiting Approval' returning id",[decision,decision === "Rejected" ? reason : null,adminId,receiptId]);
+        if (result.rowCount === 1) {
+          if (type === "product") {
+            const next = decision === "Approved" ? (order.order_type === "preorder" ? milestones[1] : "Paid") : order.status;
+            await client.query("update orders set payment_status=$1,status=$2 where id=$3",[decision,next,order.id]);
+            if (decision === "Approved" && order.order_type === "preorder")
+              await client.query("insert into order_tracking_events(order_id,status,staff_id) values($1,$2,$3)",[order.id,next,adminId]);
+          } else {
+            await client.query("update order_payments set status=$1,updated_at=now() where order_id=$2 and payment_type=$3",[decision,order.id,type]);
+          }
+          await client.query("insert into payment_audit(order_id,receipt_id,payment_type,action,previous_status,new_status,admin_id,reason) values($1,$2,$3,$4,'Awaiting Approval',$5,$6,$7)",[order.id,receiptId,type,"Receipt "+decision,decision,adminId,decision === "Rejected" ? reason : null]);
+          reviewed = true;
+        }
       }
     }
 
@@ -514,8 +452,8 @@ export async function setShippingFee(f: FormData) {
   const client = await pool().connect();
   try {
     await client.query("BEGIN");
-    const {rows} = await client.query("select status,payment_status from orders where id=$1 for update",[id]);
-    if (rows[0] && canSetShippingFee(rows[0].status, rows[0].payment_status)) {
+    const {rows} = await client.query("select status,payment_status,order_type from orders where id=$1 for update",[id]);
+    if (rows[0]?.order_type === "regular" && canSetShippingFee(rows[0].status, rows[0].payment_status)) {
       await client.query("update orders set shipping_fee=$1, shipping_fee_updated_at=now() where id=$2 and shipping_fee is distinct from $1",[fee,id]);
     }
     await client.query("COMMIT");
@@ -525,4 +463,43 @@ export async function setShippingFee(f: FormData) {
   } finally { client.release(); }
   revalidatePath("/", "layout");
   redirect("/admin/dashboard");
+}
+
+// Announce fees only at the corresponding milestone, never modify a fee with
+// a pending or approved receipt. Explicit zero is a waived, audited fee.
+export async function setPreorderFee(f: FormData) {
+  const adminId = await requireAdmin();
+  const id = Number(field(f,"id"));
+  const type = field(f,"paymentType");
+  const raw = String(f.get("fee") ?? "").trim();
+  const amount = Number(raw);
+  if (!Number.isInteger(id) || id < 1 || id > 2147483647 || !["international_shipping","local_delivery"].includes(type) || !/^\d+$/.test(raw) || !Number.isInteger(amount) || amount > 2147483647)
+    redirect("/admin/dashboard?error=input");
+  const client = await pool().connect();
+  let saved = false;
+  try {
+    await client.query("BEGIN");
+    const [order] = (await client.query("select status,order_type,payment_status from orders where id=$1 for update",[id])).rows;
+    const before = type === "international_shipping" ? milestones[3] : milestones[6];
+    const after = type === "international_shipping" ? milestones[4] : milestones[7];
+    if (order?.order_type === "preorder" && order.payment_status === "Approved" && [before,after].includes(order.status)) {
+      const [payment] = (await client.query("select amount,status from order_payments where order_id=$1 and payment_type=$2 for update",[id,type])).rows;
+      if (payment && ["Awaiting Fee","Unpaid","Rejected"].includes(payment.status)) {
+        const next = amount === 0 ? "Approved" : "Unpaid";
+        await client.query("update order_payments set amount=$1,status=$2,updated_at=now() where order_id=$3 and payment_type=$4",[amount,next,id,type]);
+        await client.query("insert into payment_audit(order_id,payment_type,action,previous_status,new_status,admin_id,reason) values($1,$2,'Fee Communicated',$3,$4,$5,$6)",[id,type,payment.status,next,adminId,"Amount: "+(payment.amount === null ? "unannounced" : payment.amount)+" → "+amount+(amount === 0 ? " (waived)" : "")]);
+        if (order.status !== after) {
+          await client.query("update orders set status=$1 where id=$2",[after,id]);
+          await client.query("insert into order_tracking_events(order_id,status,staff_id) values($1,$2,$3)",[id,after,adminId]);
+        }
+        saved = true;
+      }
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally { client.release(); }
+  revalidatePath("/","layout");
+  redirect("/admin/dashboard?" + (saved ? "success=fee" : "error=fee"));
 }

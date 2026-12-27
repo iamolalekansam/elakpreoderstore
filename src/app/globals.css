@@ -167,3 +167,11 @@ article, details { background:white; border:1px solid var(--line); border-radius
   .header-inner nav { gap: 10px; justify-content: flex-end; }
   .header-inner nav a { font-size: 12px; }
 }
+
+/* V2 product sharing and payment stages */
+.product-share { margin-top: .75rem; display: grid; gap: .45rem; min-width: 0; }
+.share-buttons { display: flex; flex-wrap: wrap; gap: .4rem; }
+.product-share button { font-size: .8rem; padding: .5rem .7rem; }
+.payment-stage { border: 1px solid #d1d5db; border-radius: 10px; padding: 12px; margin: 10px 0; overflow-wrap: anywhere; }
+.payment-stage h3 { margin: 0 0 .4rem; }
+.preorder-milestones { padding-left: 1.4rem; }

@@ -16,15 +16,15 @@ try {
   browser=await chromium.launch(process.env.CHROME_PATH ? {executablePath:process.env.CHROME_PATH}: {});
   const page=await browser.newPage({viewport:{width:390,height:844}});
   await page.goto(origin, {waitUntil:"networkidle"});
-  assert.equal(await page.getByRole("button",{name:"Preorders closed",exact:true}).count(),4);
+  assert.equal(await page.getByRole("button",{name:"Out of Stock",exact:true}).count(),4);
   const firstCardTop = await page.locator(".product-card").first().evaluate(el=>el.getBoundingClientRect().top);
   assert.ok(firstCardTop < 600, "Catalogue must begin within the initial mobile viewport");
   await page.goto(origin+"/category", {waitUntil:"networkidle"});
-  assert.equal(await page.getByRole("button",{name:"Preorders closed",exact:true}).count(),4);
+  assert.equal(await page.getByRole("button",{name:"Out of Stock",exact:true}).count(),4);
   for(const item of catalogue){
     const card=page.locator("article").filter({has:page.getByRole("heading",{name:item.name,exact:true})});
     assert.equal(await card.count(),1);
-    assert.ok(await card.getByRole("button",{name:"Preorders closed"}).isDisabled());
+    assert.ok(await card.getByRole("button",{name:"Out of Stock"}).isDisabled());
     assert.ok((await card.innerText()).includes(new Intl.NumberFormat("en-NG",{style:"currency",currency:"NGN",maximumFractionDigits:0}).format(item.price)));
     await card.scrollIntoViewIfNeeded();
     await card.getByRole("img",{name:item.name}).evaluate(img=>img.decode());
@@ -36,7 +36,7 @@ try {
   await page.getByRole("heading",{name:catalogue[2].name,exact:true}).click();
   await page.waitForURL("**/product?id=*");
   await page.getByText("Contact us to confirm delivery timeline").waitFor();
-  assert.ok(await page.getByRole("button",{name:"Preorders closed"}).isDisabled());
+  assert.ok(await page.getByRole("button",{name:"Out of Stock"}).isDisabled());
   await page.goto(origin+"/contact");
   await page.getByRole("link",{name:"Call Elak"}).waitFor();
   assert.ok(await page.getByRole("link",{name:"Call Elak"}).getAttribute("href"));

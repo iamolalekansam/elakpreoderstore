@@ -1,0 +1,162 @@
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import {randomUUID} from "node:crypto";
+import {spawn} from "node:child_process";
+import {PGlite} from "@electric-sql/pglite";
+import {PGLiteSocketServer} from "@electric-sql/pglite-socket";
+import {chromium} from "playwright";
+import bcrypt from "bcryptjs";
+import sharp from "sharp";
+import pg from "pg";
+import {reserveOrder} from "./src/checkout.ts";
+import {preorderTermsVersion} from "./src/store.ts";
+
+const db = await PGlite.create();
+const schema = await readFile("schema.sql","utf8");
+const migration=await readFile("migrations/003_preorder_product_sharing.sql","utf8");
+const legacy=schema.split("-- Existing inventory continues")[0]+"COMMIT;";
+const socket=new PGLiteSocketServer({db,port:55440,host:"127.0.0.1"});
+const origin="http://localhost:3331";
+const secret=randomUUID()+randomUUID();
+let server,browser,pool;
+const password=randomUUID();
+const form=(items,extras={})=>{
+  const f=new FormData();
+  for(const [key,value] of Object.entries({name:"Test order",phone:"08000000000",address:"Test address",reference:randomUUID(),items:JSON.stringify(items),...extras})) f.set(key,value);
+  return f;
+};
+try {
+  await db.exec(legacy);
+  await db.exec("CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role; ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon,authenticated,service_role;");
+  await db.query("insert into admin_users(email,hashed_password) values('staff@example.invalid',$1)",[await bcrypt.hash(password,10)]);
+  await db.exec(`
+    INSERT INTO products(name,price,category,stock,images,description) VALUES ('Test bag',5000,'Travel',4,ARRAY['/products/food-chopper.webp'],'A useful bag'),('Test bag',6000,'Travel',8,ARRAY['/products/food-chopper.webp'],'A second bag'),('Unavailable',2000,'Travel',5,NULL,'Not for sale');
+    INSERT INTO orders(customer_name,customer_phone,delivery_address,items,total,status,payment_status)
+      VALUES ('Legacy Customer','08000000000','Legacy address','[]',5000,'Paid','Approved');
+    INSERT INTO payment_receipts(order_id,file_name,mime_type,file_data,file_size,status,reviewed_by) VALUES(1,'legacy.png','image/png',decode('01','hex'),1,'Approved',1);
+    INSERT INTO payment_audit(order_id,action,new_status,admin_id) VALUES(1,'Receipt Approved','Approved',1);
+  `);
+  const original=(await db.query("select id,reference,total,payment_status from orders")).rows;
+  const oldReceipts=(await db.query("select id,order_id,status from payment_receipts")).rows;
+  await db.exec(migration); await db.exec(migration); await db.exec(schema);
+  assert.deepEqual((await db.query("select id,reference,total,payment_status from orders")).rows,original);
+  assert.deepEqual((await db.query("select id,order_id,status from payment_receipts")).rows,oldReceipts);
+  assert.equal((await db.query("select amount,status from order_payments where order_id=1")).rows[0].status,"Approved");
+  assert.equal((await db.query("select relrowsecurity from pg_class where relname='order_payments'")).rows[0].relrowsecurity,true);
+  assert.equal((await db.query("select count(*)::int n from information_schema.role_table_grants where table_name='order_payments' and grantee in ('anon','authenticated','service_role','PUBLIC')")).rows[0].n,0);
+  const slugs=(await db.query("select slug from products order by id")).rows.map(r=>r.slug);
+  assert.equal(new Set(slugs).size,3);
+  await db.exec("update products set name='Future bag',availability='Available for Pre-order',arrival_months=4 where id=2; update products set availability='Out of Stock' where id=3");
+  assert.equal((await db.query("select slug from products where id=2")).rows[0].slug,slugs[1]);
+  console.log("PASS V2 migration replay, legacy orders/receipts, RLS, stable unique slugs");
+  await socket.start();
+  pool=new pg.Pool({connectionString:"postgresql://postgres@127.0.0.1:55440/postgres",max:1});
+  const regular={id:1,quantity:1,price:5000}, pre={id:2,quantity:1,price:6000};
+  await assert.rejects(reserveOrder(pool,form([pre])));
+  await assert.rejects(reserveOrder(pool,form([pre],{preorderAgreement:"yes",termsVersion:preorderTermsVersion,arrivalMonths:"3"})));
+  await assert.rejects(reserveOrder(pool,form([regular,pre],{preorderAgreement:"yes",termsVersion:preorderTermsVersion,arrivalMonths:"4"})));
+  await assert.rejects(reserveOrder(pool,form([{id:3,quantity:1,price:2000}])));
+  assert.deepEqual((await pool.query("select stock from products order by id")).rows.map(r=>r.stock),[4,8,5]);
+  const approvedForm=form([pre],{preorderAgreement:"yes",termsVersion:preorderTermsVersion,arrivalMonths:"4"});
+  const ref=await reserveOrder(pool,approvedForm);
+  assert.equal(await reserveOrder(pool,approvedForm),ref);
+  const saved=(await pool.query("select id,order_type,arrival_months,terms_accepted_at,terms_text from orders where reference=$1",[ref])).rows[0];
+  assert.equal(saved.order_type,"preorder");assert.equal(saved.arrival_months,4);assert.ok(saved.terms_accepted_at);assert.match(saved.terms_text,/4 months/);
+  const paymentRows=(await pool.query("select amount,status from order_payments where order_id=$1 order by payment_type",[saved.id])).rows;
+  assert.deepEqual(paymentRows,[{amount:null,status:"Awaiting Fee"},{amount:null,status:"Awaiting Fee"},{amount:6000,status:"Unpaid"}]);
+  assert.equal((await pool.query("select stock from products where id=2")).rows[0].stock,8);
+  console.log("PASS pre-order agreement, arrival snapshot, inventory preservation, idempotency, unavailable rejection and mixed cart rollback");
+  await pool.end(); pool=undefined;
+
+  server=spawn(process.execPath,["node_modules/next/dist/bin/next","start","-p","3331","-H","127.0.0.1"],{stdio:"inherit",env:{...process.env,ELAK_TEST:"1",DATABASE_URL:"postgresql://postgres@127.0.0.1:55440/postgres",SESSION_SECRET:secret,BANK_NAME:"Test Bank",BANK_ACCOUNT_NAME:"TEST ONLY",BANK_ACCOUNT_NUMBER:"0000000000",NEXT_PUBLIC_SITE_URL:origin}});
+  for(let i=0;i<60;i++){if(await fetch(origin+"/api/health").then(r=>r.ok).catch(()=>false))break;await new Promise(r=>setTimeout(r,300));}
+  assert.equal((await fetch(origin+"/api/health")).status,200);
+  browser=await chromium.launch(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{});
+  const admin=await browser.newPage({viewport:{width:390,height:844}});
+  const customer=await browser.newPage({viewport:{width:390,height:844}});
+  const button=(p,name)=>p.getByRole("button",{name,exact:true});
+  const noOverflow=async p=>assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await admin.goto(origin+"/admin/dashboard"); await admin.waitForURL("**/admin/login");
+  await admin.locator("[name=email]").fill("staff@example.invalid"); await admin.locator("[name=password]").fill(password);
+  await button(admin,"Sign in").click(); await admin.waitForURL("**/admin/dashboard");
+  const inventory=admin.locator(".inventory-item").filter({hasText:"Future bag"});
+  await inventory.locator("summary").click();
+  await inventory.locator("[name=availability]").selectOption("Out of Stock"); await inventory.getByRole("button",{name:"Save product"}).click();
+  await admin.getByText(/Future bag · 8 available · Out of Stock/).waitFor();
+  await customer.goto(origin+"/product/"+slugs[1]); assert.equal(await button(customer,"Out of Stock").isDisabled(),true);
+  await inventory.locator("summary").click(); await inventory.locator("[name=availability]").selectOption("Available for Pre-order");
+  await inventory.getByRole("button",{name:"Save product"}).click(); await admin.getByText(/Future bag · 8 available · Available for Pre-order/).waitFor();
+  await customer.goto(origin+"/product/"+slugs[1]);
+  assert.match(await customer.locator('meta[property="og:title"]').getAttribute("content"),/Future bag/);
+  assert.match(await customer.locator('meta[property="og:description"]').getAttribute("content"),/6,000/);
+  assert.match(await customer.locator('meta[property="og:image"]').getAttribute("content"),/\/products\/food-chopper.webp/);
+  for(const name of ["Copy product link","WhatsApp","Facebook","X","Telegram"]) await button(customer,name).waitFor();
+  await customer.evaluate(()=>{window.open=(url)=>{window.__lastShare=url;return null;};});
+  for(const name of ["WhatsApp","Facebook","X","Telegram"]){await button(customer,name).click();assert.match(decodeURIComponent(await customer.evaluate(()=>window.__lastShare)),/\/product\/test-bag-2/);}
+  await button(customer,"Pre-order Now").click();await customer.goto(origin+"/product/"+slugs[0]);await button(customer,"Add to cart").click();
+  await customer.goto(origin+"/cart");await customer.getByRole("link",{name:"Checkout pre-orders"}).click();await customer.waitForURL("**/checkout?group=preorder");await customer.getByRole("heading",{name:"Checkout",exact:true}).waitFor();await customer.getByRole("heading",{name:"Future bag"}).waitFor();
+  assert.equal(await customer.getByRole("heading",{name:"Test bag",exact:true}).count(),0);
+  await customer.locator("[name=name]").fill("QA Customer");await customer.locator("[name=phone]").fill("08000000000");await customer.locator("[name=address]").fill("QA test address");
+  await customer.locator("[name=preorderAgreement]").check();await button(customer,"Place order").click();
+  await customer.waitForURL("**/order-confirmation?ref=*");
+  const orderUrl=customer.url(), orderRef=new URL(orderUrl).searchParams.get("ref");
+  const id=(await db.query("select id from orders where reference=$1",[orderRef])).rows[0].id;
+  await customer.getByText(/Known outstanding balance/).waitFor(); await noOverflow(customer);
+  await customer.waitForFunction(()=>!JSON.parse(localStorage.getItem("cart")||"[]").some(i=>i.availability==="Available for Pre-order"));
+  await customer.goto(origin+"/cart");await customer.getByRole("heading",{name:"Test bag",exact:true}).waitFor();
+  assert.equal(await customer.getByRole("heading",{name:"Future bag",exact:true}).count(),0);
+  console.log("PASS admin availability editing, canonical metadata, social share targets and mixed checkout keeps regular products");
+  const card=admin.locator(".order-card").filter({hasText:orderRef});
+  const status=async()=> (await db.query("select status from orders where id=$1",[id])).rows[0].status;
+  const getPayment=async type=>(await db.query("select amount,status from order_payments where order_id=$1 and payment_type=$2",[id,type])).rows[0];
+  const loadAdmin=()=>admin.goto(origin+"/admin/dashboard?type=preorder",{waitUntil:"networkidle"});
+  const loadCustomer=()=>customer.goto(orderUrl,{waitUntil:"networkidle"});
+  const upload=async(type,color)=>{
+    await loadCustomer();
+    const form=customer.locator("form").filter({has:customer.locator('[name=paymentType][value="'+type+'"]')});
+    const img=await sharp({create:{width:32,height:32,channels:3,background:color}}).png().toBuffer();
+    await form.locator("[name=receipt]").setInputFiles({name:"receipt.png",mimeType:"image/png",buffer:img});
+    await form.getByRole("button",{name:"Submit Payment Receipt"}).click();
+    await customer.waitForURL(/success=receipt/);
+    assert.equal((await getPayment(type)).status,"Awaiting Approval");
+  };
+  const review=async(decision,reason)=>{
+    await loadAdmin();
+    if(decision==="Approved"){await card.locator("[name=bankVerified]").check();await card.getByRole("button",{name:"Approve payment",exact:true}).click();}
+    else {await card.locator("[name=reason]").fill(reason);await card.getByRole("button",{name:"Reject payment",exact:true}).click();}
+    await admin.waitForURL(/success=payment-reviewed/);
+  };
+  const mark=async(stage)=>{
+    await loadAdmin();await card.getByRole("button",{name:"Mark "+stage,exact:true}).click();
+    await card.locator(".status-pill").filter({hasText:stage}).waitFor();assert.equal(await status(),stage);
+  };
+  const fee=async(type,amount)=>{
+    await loadAdmin();
+    const form=card.locator("form").filter({has:admin.locator('[name=paymentType][value="'+type+'"]')});
+    await form.locator("[name=fee]").fill(String(amount));await form.getByRole("button",{name:"Communicate fee"}).click();
+    await admin.waitForURL(/success=fee/);assert.equal((await getPayment(type)).amount,amount);
+  };
+  await loadCustomer();assert.equal(await customer.locator("[name=receipt]").count(),1);
+  await upload("product","green"); await review("Approved"); assert.equal(await status(),"Product payment verified");
+  await mark("Goods purchased"); await mark("Preparing for international shipment"); await fee("international_shipping",1500);
+  await loadAdmin();assert.equal(await card.getByRole("button",{name:"Mark International shipping in progress"}).count(),0);
+  await loadCustomer();
+  const shippingForm=customer.locator("form").filter({has:customer.locator('[name=paymentType][value="international_shipping"]')});
+  const reused=await sharp({create:{width:32,height:32,channels:3,background:"green"}}).png().toBuffer();
+  await shippingForm.locator("[name=receipt]").setInputFiles({name:"reused.png",mimeType:"image/png",buffer:reused});
+  await shippingForm.getByRole("button",{name:"Submit Payment Receipt"}).click();
+  await customer.waitForURL(/error=status/);
+  assert.equal((await getPayment("international_shipping")).status,"Unpaid");
+  await upload("international_shipping","blue");await review("Rejected","Amount not matched");
+  await loadCustomer();await customer.getByText("Reason: Amount not matched",{exact:true}).waitFor();
+  await upload("international_shipping","cyan");await review("Approved");
+  await mark("International shipping in progress");await mark("Goods arrived in Nigeria");
+  await fee("local_delivery",700);await upload("local_delivery","red");await review("Approved");
+  await mark("Ready for dispatch");await mark("Delivered successfully");
+  assert.deepEqual((await db.query("select status from order_payments where order_id=$1",[id])).rows.map(r=>r.status),["Approved","Approved","Approved"]);
+  assert.equal((await db.query("select count(*)::int n from payment_receipts where order_id=$1 and status='Approved'",[id])).rows[0].n,3);
+  await loadCustomer();await customer.getByText(/Known outstanding balance/).waitFor();await noOverflow(customer);await noOverflow(admin);
+  await db.exec(migration);await db.exec(schema);
+  assert.equal((await db.query("select count(*)::int n from payment_receipts where order_id=$1 and status='Approved'",[id])).rows[0].n,3);
+  console.log("PASS three payments, rejection and resubmission, payment-gated milestones, delivered status, mobile layouts and migration replay with all receipts");
+} finally {await browser?.close();server?.kill();await pool?.end();await socket.stop();await db.close();}
